@@ -6,5 +6,8 @@
   "scripts": {
     "eval": "tsx src/run.ts",
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@twiggy/contracts": "*"
   }
 }
