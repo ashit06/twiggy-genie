@@ -34,7 +34,10 @@ type AnyResult = { isError?: boolean; content: { type: string; text?: string }[]
 
 function data<N extends ToolName>(name: N, r: AnyResult): ToolOutput<N> {
   if (r.isError) throw new Error(`${name}: ${r.content[0]?.text}`);
-  return TOOLS[name].output.parse(r.structuredContent) as ToolOutput<N>;
+  // The parse strips unknown keys, so also require that nothing was stripped.
+  const parsed = TOOLS[name].output.parse(r.structuredContent);
+  expect(r.structuredContent).toEqual(parsed);
+  return parsed as ToolOutput<N>;
 }
 
 async function client(kind: 'v1' | 'v2-legacy' | 'v2-modern', token: string) {
@@ -42,11 +45,14 @@ async function client(kind: 'v1' | 'v2-legacy' | 'v2-modern', token: string) {
   if (kind === 'v1') {
     const c = new ClientV1({ name: 'e2e-v1', version: '0.0.0' });
     await c.connect(new TransportV1(url, { requestInit }));
+    // Listing first makes the client cache output schemas and validate every structuredContent.
+    expect((await c.listTools()).tools).toHaveLength(10);
     return { call: async (name: ToolName, args: Record<string, unknown> = {}) => (await c.callTool({ name, arguments: args })) as AnyResult, close: () => c.close() };
   }
   const c = new Client({ name: 'e2e-v2', version: '0.0.0' }, kind === 'v2-modern' ? { versionNegotiation: { mode: 'auto' } } : {});
   await c.connect(new StreamableHTTPClientTransport(url, { requestInit }));
   expect(c.getProtocolEra()).toBe(kind === 'v2-modern' ? 'modern' : 'legacy');
+  expect((await c.listTools()).tools).toHaveLength(10);
   return { call: async (name: ToolName, args: Record<string, unknown> = {}) => (await c.callTool({ name, arguments: args })) as AnyResult, close: () => c.close() };
 }
 

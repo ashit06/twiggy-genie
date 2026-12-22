@@ -173,6 +173,37 @@ describe('/mcp bearer gate', () => {
     expect((await post(container, { authorization: `Bearer ${created.token}` })).status).toBe(401);
   });
 
+  it('refuses expired internal and eval tokens, even on a client that was already connected', async () => {
+    const clock = new FakeClock('2026-06-01T06:30:00.000Z');
+    const container = createContainer({ config: testConfig(), db: {} as DbHandle, clock, ids: new SequentialIds() });
+    const { token: evalToken, userId } = await evalUser(container, { diet: 'veg' });
+    const internal = unwrap(await container.auth.createInternalToken(userId)).token;
+    const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+    // A client connected with the internal token works until the token runs out.
+    const s = await connect('v1', internal, appFetch(container) as typeof fetch);
+    open.push(s);
+    okData('get_profile', await s.call('get_profile'));
+
+    // Internal tokens live INTERNAL_TOKEN_TTL_MIN (15) minutes.
+    clock.advanceMinutes(14);
+    expect((await post(container, bearer(internal))).status).toBe(200);
+    clock.advanceMinutes(1);
+    clock.advanceSeconds(1);
+    const expired = await post(container, bearer(internal));
+    expect(expired.status).toBe(401);
+    expect(expired.headers.get('www-authenticate')).toContain('error="invalid_token"');
+    expect(ErrorBodySchema.parse(await expired.json()).error.code).toBe('UNAUTHORIZED');
+    await expect(s.call('get_profile')).rejects.toThrow();
+
+    // Eval tokens live EVAL_TOKEN_TTL_DAYS (7) days.
+    expect((await post(container, bearer(evalToken))).status).toBe(200);
+    clock.advanceMinutes(7 * 24 * 60);
+    const expiredEval = await post(container, bearer(evalToken));
+    expect(expiredEval.status).toBe(401);
+    expect(expiredEval.headers.get('www-authenticate')).toContain('error="invalid_token"');
+  });
+
   it('accepts mcp, eval and internal tokens', async () => {
     const container = makeContainer();
     const { token: evalToken, userId } = await evalUser(container, { diet: 'veg' });
