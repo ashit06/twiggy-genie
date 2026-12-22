@@ -178,3 +178,16 @@ describe('fake services: refusals', () => {
     expect(code(await s.auth.authenticate('twg_nope'))).toBe('UNAUTHORIZED');
   });
 });
+
+describe('fake services: budgets', () => {
+  it('reject a budget of 0 or a fraction, as the real database would', async () => {
+    for (const budget of [0, 299.5, -5]) {
+      expect(code(await s.auth.createEvalToken({ diet: 'veg', budget })), `eval ${budget}`).toBe('VALIDATION_ERROR');
+    }
+    const t = unwrap(await s.auth.createEvalToken({ diet: 'veg', budget: 300 }));
+    expect(unwrap(await s.profile.get(t.userId)).budget).toBe(300);
+    expect(code(await s.profile.update(t.userId, { budget: 0 }))).toBe('VALIDATION_ERROR');
+    expect(unwrap(await s.profile.get(t.userId)).budget).toBe(300);
+    expect(unwrap(await s.profile.update(t.userId, { budget: null })).budget).toBeNull();
+  });
+});

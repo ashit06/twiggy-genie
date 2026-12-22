@@ -3,7 +3,9 @@ import { Hono } from 'hono';
 import { ErrorBodySchema } from '@twiggy/contracts';
 import { createTestDb } from '@twiggy/db/testing';
 import type { DbHandle } from '@twiggy/db';
-import { createApp } from '../src/app';
+import { createApp, ROUTE_MODULES } from '../src/app';
+import { mountIsolated, ownsPath } from '../src/http/mount';
+import { sendCode } from '../src/http/errors';
 import { testConfig } from '../src/config';
 import { createContainer, type Container } from '../src/container';
 import { requireAuth } from '../src/routes/auth/middleware';
@@ -80,6 +82,60 @@ describe('route modules are mounted', () => {
     const res = await createApp(container).request('/api/nope');
     expect(res.status).toBe(404);
     expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('NOT_FOUND');
+  });
+});
+
+describe('route modules are isolated from each other', () => {
+  // A guard module mounted first with use('*') must not reach other modules.
+  const build = () => {
+    const guarded = new Hono<AppEnv>();
+    guarded.use('*', async (c) => sendCode(c, 'UNAUTHORIZED', 'guarded'));
+    guarded.get('/profile', (c) => c.text('profile'));
+    const open = new Hono<AppEnv>();
+    open.post('/eval/token', (c) => c.text('token'));
+    open.get('/eval/boom', () => {
+      throw new Error('boom');
+    });
+    const other = new Hono<AppEnv>();
+    other.get('/restaurants', (c) => c.text('restaurants'));
+    const app = new Hono<AppEnv>();
+    const handlers = {
+      notFound: (c: Parameters<typeof sendCode>[0]) => sendCode(c, 'NOT_FOUND', 'No such API route.'),
+      onError: (_e: Error, c: Parameters<typeof sendCode>[0]) => sendCode(c, 'INTERNAL', 'Something went wrong.'),
+    };
+    mountIsolated(app, '/api', ['/api/profile'], guarded, handlers);
+    mountIsolated(app, '/api', ['/api/eval'], open, handlers);
+    mountIsolated(app, '/api', ['/api/restaurants'], other, handlers);
+    return app;
+  };
+
+  it("a module's use('*') guards its own routes only", async () => {
+    const app = build();
+    expect((await app.request('/api/profile')).status).toBe(401);
+    const token = await app.request('/api/eval/token', { method: 'POST' });
+    expect([token.status, await token.text()]).toEqual([200, 'token']);
+    const list = await app.request('/api/restaurants');
+    expect([list.status, await list.text()]).toEqual([200, 'restaurants']);
+  });
+
+  it('unknown paths and thrown errors inside a module get JSON errors', async () => {
+    const app = build();
+    const missing = await app.request('/api/eval/nope');
+    expect(missing.status).toBe(404);
+    expect(ErrorBodySchema.parse(await missing.json()).error.code).toBe('NOT_FOUND');
+    const boom = await app.request('/api/eval/boom');
+    expect(boom.status).toBe(500);
+    expect(ErrorBodySchema.parse(await boom.json()).error.code).toBe('INTERNAL');
+  });
+
+  it('every route a module declares lies under the prefixes app.ts forwards to it', () => {
+    for (const m of ROUTE_MODULES) {
+      for (const r of m.factory(container).routes) {
+        if (r.path === '*' || r.path === '/*') continue; // module-wide middleware
+        const full = r.path === '/' ? m.base : `${m.base}${r.path}`;
+        expect(ownsPath(m.prefixes, full), `${m.name}: ${r.method} ${full}`).toBe(true);
+      }
+    }
   });
 });
 

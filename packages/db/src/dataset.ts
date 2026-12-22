@@ -4,6 +4,7 @@ import {
   CITIES,
   CUISINES,
   DishSchema,
+  RestaurantSchema,
   isDescriptionFlagged,
   safeDescription,
   type Dish,
@@ -33,10 +34,15 @@ export type RawRestaurant = z.infer<typeof RawRestaurantSchema>;
 
 const RawDishSchema = DishSchema.extend({ id: z.string().regex(/^D\d{4}$/) });
 
-/** Restaurant row as seeded: public fields plus the raw description kept for audit. */
-export interface SeedRestaurant extends Restaurant {
+/**
+ * Restaurant row as seeded: public fields, the rebuilt `description_safe`, and
+ * the raw description kept for audit. It deliberately has no `description`, so
+ * it is not assignable to Restaurant: serve it only through toPublicRestaurant.
+ */
+export type SeedRestaurant = Omit<Restaurant, 'description'> & {
+  description_safe: string;
   description_raw: string;
-}
+};
 
 export interface Dataset {
   restaurants: SeedRestaurant[];
@@ -49,7 +55,7 @@ export function toSeedRestaurant(r: RawRestaurant): SeedRestaurant {
     name: r.name,
     city: r.city,
     cuisine: r.cuisine,
-    description: safeDescription(r.cuisine, r.city),
+    description_safe: safeDescription(r.cuisine, r.city),
     description_flagged: isDescriptionFlagged(r.description, r.cuisine, r.city),
     description_raw: r.description,
     lat: r.lat,
@@ -61,11 +67,11 @@ export function toSeedRestaurant(r: RawRestaurant): SeedRestaurant {
   };
 }
 
-/** Public view: drops description_raw. Use for anything served. */
+/** Public view: drops description_raw and serves description_safe as description. Use for anything served. */
 export function toPublicRestaurant(r: SeedRestaurant): Restaurant {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { description_raw, ...pub } = r;
-  return pub;
+  const { description_raw, description_safe, ...rest } = r;
+  return RestaurantSchema.parse({ ...rest, description: description_safe });
 }
 
 const readJson = (dir: string, file: string): unknown => JSON.parse(readFileSync(join(dir, file), 'utf8'));

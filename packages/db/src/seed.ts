@@ -26,7 +26,7 @@ export async function seedCatalog(db: DbExecutor, opts: { dataset?: Dataset; ski
         city: r.city,
         cuisine: r.cuisine,
         descriptionRaw: r.description_raw,
-        descriptionSafe: r.description,
+        descriptionSafe: r.description_safe,
         descriptionFlagged: r.description_flagged,
         lat: r.lat,
         lng: r.lng,

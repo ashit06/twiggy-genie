@@ -8,10 +8,9 @@ let selfStarted: Promise<string> | null = null;
 /** TEST_DATABASE_URL when set (CI or the test:pg global setup), else start embedded-postgres once per process. */
 async function serverUrl(): Promise<string> {
   if (process.env.TEST_DATABASE_URL) return process.env.TEST_DATABASE_URL;
-  selfStarted ??= startEmbeddedPostgres().then((s) => {
-    process.once('exit', () => void s.stop());
-    return s.url;
-  });
+  // startEmbeddedPostgres registers a synchronous 'exit' handler that kills
+  // the postmaster and deletes its data, so nothing outlives this process.
+  selfStarted ??= startEmbeddedPostgres().then((s) => s.url);
   return selfStarted;
 }
 

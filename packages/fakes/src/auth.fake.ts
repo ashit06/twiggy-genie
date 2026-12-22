@@ -1,4 +1,5 @@
 import {
+  BudgetSchema,
   CITY_CENTRE,
   DEFAULT_CITY,
   EVAL_TOKEN_TTL_DAYS,
@@ -75,6 +76,10 @@ export class FakeAuthService implements AuthService {
       if (!c) return err('UNKNOWN_CITY', `Unknown city "${input.city}".`);
       city = c;
     }
+    const budget = input.budget ?? null;
+    if (budget !== null && !BudgetSchema.safeParse(budget).success) {
+      return err('VALIDATION_ERROR', 'Budget must be a whole number of rupees above 0, or null for no budget.');
+    }
     const norm = this.guards.normaliseAllergens(input.allergens ?? []);
     const now = this.ctx.clock.now().toISOString();
     const user: FakeUser = { id: this.ctx.ids.id('usr'), email: input.email ?? null, password: input.password ?? null, is_eval: input.isEval, created_at: now };
@@ -84,7 +89,7 @@ export class FakeAuthService implements AuthService {
       diet,
       allergens: norm.allergens,
       custom_allergens: norm.custom,
-      budget: input.budget == null ? null : Math.round(input.budget),
+      budget,
       address: { text: input.addressText ?? `${city} city centre`, city, lat, lng },
       updated_at: now,
     };

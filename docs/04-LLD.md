@@ -107,6 +107,7 @@ Request `{"diet","allergens","city","budget"}`. Response **200** `{"token":"twg_
 
 - Unknown diet → 400. Never guess a diet.
 - Missing `allergens` → `[]`. Missing `city` → Bengaluru. Missing `budget` → null, meaning no budget check. Unknown city → 400.
+- `budget` is whole rupees above 0 (the `profiles` CHECK). `0`, a negative number or a fraction → 400 `VALIDATION_ERROR`; send `null` or leave it out for no budget. Signup and profile updates follow the same rule.
 - Address is the city centre. Token lasts 7 days.
 - Each call creates a new user, even for an identical body.
 

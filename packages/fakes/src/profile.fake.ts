@@ -1,4 +1,4 @@
-import { CITY_CENTRE, err, ok, type City, type GuardrailService, type Profile, type ProfileService, type ProfileUpdate, type Result } from '@twiggy/contracts';
+import { BudgetSchema, CITY_CENTRE, err, ok, type City, type GuardrailService, type Profile, type ProfileService, type ProfileUpdate, type Result } from '@twiggy/contracts';
 import type { FakeContext } from './store';
 
 // FAKE ProfileService (in memory). Lane A builds the real one.
@@ -28,7 +28,12 @@ export class FakeProfileService implements ProfileService {
       next.allergens = n.allergens;
       next.custom_allergens = n.custom;
     }
-    if (input.budget !== undefined) next.budget = input.budget;
+    if (input.budget !== undefined) {
+      if (input.budget !== null && !BudgetSchema.safeParse(input.budget).success) {
+        return err('VALIDATION_ERROR', 'Budget must be a whole number of rupees above 0, or null for no budget.');
+      }
+      next.budget = input.budget;
+    }
     if (input.city !== undefined) {
       const c: City | null = this.guards.normaliseCity(input.city);
       if (!c) return err('UNKNOWN_CITY', `Unknown city "${input.city}".`);

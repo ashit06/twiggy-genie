@@ -7,6 +7,7 @@ import {
   TokenKindSchema,
   VegTypeSchema,
 } from './enums';
+import { isSafeDescription } from './descriptions';
 
 // Shared shapes used by tools, REST and services. Field names are snake_case
 // on the wire, matching the dataset and LLD 5. Money is integer rupees; times
@@ -14,6 +15,8 @@ import {
 
 export const IsoDateTimeSchema = z.string().describe('ISO 8601 timestamp');
 export const MoneySchema = z.number().int().describe('Integer rupees');
+/** A profile budget: whole rupees, above 0 (profiles CHECK budget > 0). Null means no budget. */
+export const BudgetSchema = MoneySchema.positive().describe('Budget in whole rupees, greater than 0');
 export const SpiceLevelSchema = z.number().int().min(0).max(5);
 
 /**
@@ -26,7 +29,10 @@ export const RestaurantSchema = z.object({
   name: z.string(),
   city: CitySchema,
   cuisine: z.string(),
-  description: z.string(),
+  /** Only ever safeDescription(cuisine, city); raw dataset text fails validation (LLD 7). */
+  description: z.string().refine(isSafeDescription, {
+    message: 'description must be the rebuilt "{cuisine} restaurant in {city}." text, never the raw dataset description',
+  }),
   /** True when the raw description differed from the standard template (8 in the dataset). UI may show "Description hidden". */
   description_flagged: z.boolean(),
   lat: z.number(),
@@ -77,7 +83,7 @@ export const ProfileSchema = z.object({
   /** Unknown allergens (e.g. "fish"), matched against dish names only. */
   custom_allergens: z.array(z.string()),
   /** Null means no budget check. Over budget warns, never blocks. */
-  budget: MoneySchema.nullable(),
+  budget: BudgetSchema.nullable(),
   address: AddressSchema,
   updated_at: IsoDateTimeSchema,
 });

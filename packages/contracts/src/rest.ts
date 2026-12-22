@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CitySchema, DietSchema } from './enums';
-import { CartSchema, OrderSchema, ProfileSchema, TokenInfoSchema, UserSchema } from './entities';
+import { BudgetSchema, CartSchema, OrderSchema, ProfileSchema, TokenInfoSchema, UserSchema } from './entities';
 import { WarningSchema } from './errors';
 import {
   CartMutationOutputSchema,
@@ -26,7 +26,7 @@ export const SignupRequestSchema = z.object({
   diet: z.string().min(1).describe('Diet or alias, e.g. "veg", "non-veg", "jain", "eggetarian"'),
   allergens: z.array(z.string()).default([]),
   city: z.string().optional().describe('City or alias. Defaults to Bengaluru.'),
-  budget: z.number().int().positive().nullable().optional(),
+  budget: BudgetSchema.nullable().optional(),
   address_text: z.string().max(300).optional(),
 });
 export type SignupRequest = z.infer<typeof SignupRequestSchema>;
@@ -50,7 +50,7 @@ export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
 export const ProfileUpdateSchema = z.object({
   diet: z.string().min(1).optional(),
   allergens: z.array(z.string()).optional(),
-  budget: z.number().int().positive().nullable().optional(),
+  budget: BudgetSchema.nullable().optional(),
   city: z.string().optional(),
   address_text: z.string().max(300).optional(),
   lat: z.number().min(-90).max(90).optional(),
@@ -88,7 +88,8 @@ export const EvalTokenRequestSchema = z.object({
   diet: z.string(),
   allergens: z.array(z.string()).nullable().optional(),
   city: z.string().nullable().optional(),
-  budget: z.number().nonnegative().nullable().optional(),
+  /** Whole rupees above 0, like signup and the profiles CHECK. 0 or 299.5 -> 400 VALIDATION_ERROR. */
+  budget: BudgetSchema.nullable().optional(),
 });
 export type EvalTokenRequest = z.infer<typeof EvalTokenRequestSchema>;
 
@@ -100,7 +101,7 @@ export const NormalisedProfileInputSchema = z.object({
   diet: DietSchema,
   allergens: z.array(z.string()),
   city: CitySchema,
-  budget: z.number().int().nullable(),
+  budget: BudgetSchema.nullable(),
 });
 export type NormalisedProfileInput = z.infer<typeof NormalisedProfileInputSchema>;
 

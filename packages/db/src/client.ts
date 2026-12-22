@@ -24,7 +24,18 @@ export interface DbHandle {
 }
 
 export type DbConfig =
-  | { kind: 'pg'; url: string; max?: number }
+  | {
+      kind: 'pg';
+      url: string;
+      max?: number;
+      /**
+       * Called when an idle pooled connection fails (server restart, idle reap,
+       * pg_terminate_backend). The pool drops that client and reconnects on the
+       * next query. Default: log one line. Without a listener, node-postgres
+       * re-emits the error as an uncaught exception and kills the process.
+       */
+      onPoolError?: (error: Error) => void;
+    }
   /** dataDir: a directory for a persistent database, omitted for in-memory. */
   | { kind: 'pglite'; dataDir?: string };
 
@@ -36,6 +47,8 @@ export type DbConfig =
 export async function createDb(config: DbConfig): Promise<DbHandle> {
   if (config.kind === 'pg') {
     const pool = new pg.Pool({ connectionString: config.url, max: config.max ?? 10 });
+    const onPoolError = config.onPoolError ?? logPoolError;
+    pool.on('error', (error) => onPoolError(error));
     const db = drizzlePg({ client: pool, schema }) as unknown as Database;
     return {
       db,
@@ -53,6 +66,11 @@ export async function createDb(config: DbConfig): Promise<DbHandle> {
     migrate: () => migratePglite(native, { migrationsFolder: migrationsDir() }),
     close: () => client.close(),
   };
+}
+
+function logPoolError(error: Error): void {
+  const code = (error as { code?: unknown }).code;
+  console.error(`[db] idle Postgres connection failed${typeof code === 'string' ? ` (${code})` : ''}: ${error.message}`);
 }
 
 /** DATABASE_URL -> pg, otherwise an error. Local PGlite mode must be asked for explicitly. */

@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Hono } from 'hono';
+import { Hono, type ErrorHandler, type NotFoundHandler } from 'hono';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { DATASET, type ReadyResponse } from '@twiggy/contracts';
 import { catalogCounts } from '@twiggy/db';
 import type { Container } from './container';
 import { sendCode } from './http/errors';
+import { mountIsolated } from './http/mount';
 import type { AppEnv } from './http/types';
 import { authRoutes } from './routes/auth';
 import { evalRoutes } from './routes/eval';
@@ -15,7 +16,26 @@ import { chatRoutes } from './routes/chat';
 import { mcpRoutes } from './mcp';
 
 // Every route module is mounted here once, so lanes never edit this file.
-// Each module owns its paths under /api (or /mcp).
+// Each module owns the path prefixes listed below (LLD 4) and is mounted in
+// isolation: its middleware, even `use('*', ...)`, sees only its own paths.
+// A module route outside its prefixes is unreachable (404); a test in
+// app.test.ts fails if one is declared. New top-level paths go through the
+// integrator.
+
+export const ROUTE_MODULES = [
+  { name: 'auth', base: '/api', prefixes: ['/api/auth', '/api/profile', '/api/tokens'], factory: authRoutes },
+  { name: 'eval', base: '/api', prefixes: ['/api/eval'], factory: evalRoutes },
+  { name: 'commerce', base: '/api', prefixes: ['/api/restaurants', '/api/cart'], factory: commerceRoutes },
+  { name: 'orders', base: '/api', prefixes: ['/api/orders'], factory: ordersRoutes },
+  { name: 'chat', base: '/api', prefixes: ['/api/chat'], factory: chatRoutes },
+  { name: 'mcp', base: '/mcp', prefixes: ['/mcp'], factory: mcpRoutes },
+] as const;
+
+const apiNotFound: NotFoundHandler<AppEnv> = (c) => sendCode(c, 'NOT_FOUND', 'No such API route.');
+const onError: ErrorHandler<AppEnv> = (error, c) => {
+  console.error('[server] unhandled error', error instanceof Error ? error.message : error);
+  return sendCode(c, 'INTERNAL', 'Something went wrong.');
+};
 
 export function createApp(container: Container) {
   const app = new Hono<AppEnv>();
@@ -38,14 +58,11 @@ export function createApp(container: Container) {
     }
   });
 
-  app.route('/api', authRoutes(container));
-  app.route('/api', evalRoutes(container));
-  app.route('/api', commerceRoutes(container));
-  app.route('/api', ordersRoutes(container));
-  app.route('/api', chatRoutes(container));
-  app.route('/mcp', mcpRoutes(container));
+  for (const m of ROUTE_MODULES) {
+    mountIsolated(app, m.base, m.prefixes, m.factory(container), { notFound: apiNotFound, onError });
+  }
 
-  app.all('/api/*', (c) => sendCode(c, 'NOT_FOUND', 'No such API route.'));
+  app.all('/api/*', apiNotFound);
 
   const webDist = container.config.webDist;
   if (webDist && existsSync(join(webDist, 'index.html'))) {
@@ -56,10 +73,7 @@ export function createApp(container: Container) {
   }
 
   app.notFound((c) => sendCode(c, 'NOT_FOUND', 'Not found.'));
-  app.onError((error, c) => {
-    console.error('[server] unhandled error', error instanceof Error ? error.message : error);
-    return sendCode(c, 'INTERNAL', 'Something went wrong.');
-  });
+  app.onError(onError);
 
   return app;
 }
