@@ -1,5 +1,11 @@
 // AuthService: sign up, log in, sessions, MCP/eval/internal tokens (LLD 4, 4.1).
-// Owner: lane A. Phase 0 placeholder. Implement the real service here against the
-// interfaces in @twiggy/contracts; apps/server/src/container.ts wires it in
-// Phase 2. Until then the server uses the fakes in @twiggy/fakes.
-export const AUTH_STATUS = 'not implemented';
+// Owner: lane A.
+export { createAuthService, MAX_ACTIVE_MCP_TOKENS, type AuthServiceDeps } from './service';
+export {
+  createPasswordHasher,
+  DEFAULT_SCRYPT_PARAMS,
+  TEST_SCRYPT_PARAMS,
+  type PasswordHasher,
+  type ScryptParams,
+} from './password';
+export { hashToken, looksLikeToken, MAX_TOKEN_LENGTH } from './tokens';
