@@ -1,0 +1,62 @@
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
+import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator';
+import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
+import { migrate as migratePg } from 'drizzle-orm/node-postgres/migrator';
+import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import pg from 'pg';
+import * as schema from './schema';
+import { migrationsDir } from './paths';
+
+export type Schema = typeof schema;
+/** Driver-neutral database type. Both PGlite and node-postgres satisfy it. */
+export type Database = PgDatabase<PgQueryResultHKT, Schema>;
+/** What `db.transaction(async (tx) => ...)` hands you. */
+export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+export type DbExecutor = Database | Transaction;
+
+export interface DbHandle {
+  db: Database;
+  kind: 'pglite' | 'pg';
+  /** Apply migrations from packages/db/drizzle. Safe to run again. */
+  migrate(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export type DbConfig =
+  | { kind: 'pg'; url: string; max?: number }
+  /** dataDir: a directory for a persistent database, omitted for in-memory. */
+  | { kind: 'pglite'; dataDir?: string };
+
+/**
+ * The one database factory. node-postgres for DATABASE_URL (Neon, CI,
+ * embedded-postgres); PGlite for fast tests and the no-database local mode.
+ * PGlite is a single connection, so it cannot prove row locking.
+ */
+export async function createDb(config: DbConfig): Promise<DbHandle> {
+  if (config.kind === 'pg') {
+    const pool = new pg.Pool({ connectionString: config.url, max: config.max ?? 10 });
+    const db = drizzlePg({ client: pool, schema }) as unknown as Database;
+    return {
+      db,
+      kind: 'pg',
+      migrate: () => migratePg(drizzlePg({ client: pool, schema }), { migrationsFolder: migrationsDir() }),
+      close: () => pool.end(),
+    };
+  }
+  const client = config.dataDir ? new PGlite(config.dataDir) : new PGlite();
+  await client.waitReady;
+  const native = drizzlePglite({ client, schema });
+  return {
+    db: native as unknown as Database,
+    kind: 'pglite',
+    migrate: () => migratePglite(native, { migrationsFolder: migrationsDir() }),
+    close: () => client.close(),
+  };
+}
+
+/** DATABASE_URL -> pg, otherwise an error. Local PGlite mode must be asked for explicitly. */
+export function dbConfigFromEnv(env: NodeJS.ProcessEnv = process.env): DbConfig {
+  if (env.DATABASE_URL) return { kind: 'pg', url: env.DATABASE_URL };
+  throw new Error('DATABASE_URL is not set. For a local run without Postgres use `npm run start:local`.');
+}
