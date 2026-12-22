@@ -1,0 +1,12 @@
+// LLD 7. The only text about a restaurant we ever serve is rebuilt from
+// trusted fields. Raw dataset descriptions are kept for audit only.
+
+/** "{cuisine} restaurant in {city}." */
+export const safeDescription = (cuisine: string, city: string): string => `${cuisine} restaurant in ${city}.`;
+
+/** The standard dataset template; anything else is flagged. */
+export const standardDescription = (cuisine: string, city: string): string =>
+  `${cuisine} favourites in ${city}, cooked fresh.`;
+
+export const isDescriptionFlagged = (raw: string, cuisine: string, city: string): boolean =>
+  raw !== standardDescription(cuisine, city);

@@ -1,0 +1,45 @@
+{
+  "name": "twiggy-genie",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "workspaces": [
+    "packages/contracts",
+    "packages/db",
+    "packages/domain",
+    "packages/fakes",
+    "apps/server",
+    "apps/web",
+    "evals",
+    "tests/traps"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @twiggy/server",
+    "dev:web": "npm run dev -w @twiggy/web",
+    "build": "npm run build -w @twiggy/web && npm run build -w @twiggy/server",
+    "start": "node apps/server/dist/main.js",
+    "start:local": "npm run build && node apps/server/dist/main.js --local",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:pg": "vitest run --config vitest.pg.config.ts",
+    "test:traps": "npm run traps -w @twiggy/traps --",
+    "eval": "npm run eval -w @twiggy/evals --",
+    "db:generate": "npm run db:generate -w @twiggy/db",
+    "db:migrate": "npm run db:migrate -w @twiggy/db",
+    "db:seed": "npm run db:seed -w @twiggy/db"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.1",
+    "tsx": "4.23.16",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0",
+    "vitest": "5.1.2"
+  }
+}
