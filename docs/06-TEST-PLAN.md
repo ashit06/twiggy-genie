@@ -12,7 +12,7 @@
 | Browser end to end | Playwright, fake model | CI | No |
 | Evals | `npm run eval` | On demand | Yes |
 
-Test files run in parallel, each with its own PGlite database and port 0, so nothing is shared. PGlite runs on a single connection, so it **cannot** prove row locking. Concurrency tests must use real Postgres, with a separate schema per test file.
+Test files run in parallel, each with its own PGlite database and port 0, so nothing is shared. PGlite runs on a single connection, so it **cannot** prove row locking. Concurrency tests must use real Postgres, with a separate database per test file (`createPgTestDb()` in `@twiggy/db/testing`).
 
 ## 2. Unit tests
 

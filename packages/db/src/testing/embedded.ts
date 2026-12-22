@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -44,6 +45,9 @@ export async function startEmbeddedPostgres(opts: { log?: boolean } = {}): Promi
     onLog: opts.log ? (m) => console.log('[pg]', m) : () => {},
     onError: (e) => console.error('[pg]', e),
   });
+  // embedded-postgres installs its own signal handlers that may exit first;
+  // remove the temp directory on exit whatever path we leave by.
+  process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
   await pg.initialise();
   await pg.start();
   return {

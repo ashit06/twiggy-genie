@@ -6,14 +6,16 @@ Source of truth for code. Shapes here become `packages/contracts` in Phase 0.
 
 ```
 packages/contracts/   zod schemas, error codes, constants, service interfaces
-packages/db/          Drizzle schema, migrations, seed, PGlite test helper
+packages/db/          Drizzle schema, migrations, seed, PGlite and real-Postgres test helpers
+packages/fakes/       in-memory fakes of every service (Phase 0, removed from wiring in Phase 2)
 packages/domain/src/
   auth/  profile/  guardrails/      lane A
   catalog/  cart/                   lane B
   orders/                           lane C
 apps/server/src/
   app.ts  main.ts  container.ts     Phase 0, then integrator
-  routes/auth/  routes/eval/        lane A
+  config.ts  http/                  Phase 0, then integrator
+  routes/auth/  routes/eval/        lane A (routes/auth/middleware.ts: requireAuth)
   routes/commerce/                  lane B
   routes/orders/                    lane C
   mcp/                              lane D
@@ -27,7 +29,7 @@ Dockerfile, .github/, README.md, ARCHITECTURE.md   lane H
 
 ## 2. Database
 
-Money is integer rupees. Times are `timestamptz`.
+Money is integer rupees. Times are `timestamptz`. Every id is `text`: dataset ids unchanged (`R001`, `D0001`), generated ids carry a prefix (`usr_`, `tok_`, `ord_`, `evt_`, `cnv_`, `msg_`, `cnf_`).
 
 | Table | Columns | Notes |
 |---|---|---|
@@ -38,18 +40,18 @@ Money is integer rupees. Times are `timestamptz`.
 | dishes | dataset fields; index on restaurant_id | spice_level 0 to 5 |
 | carts | id, user_id (unique), restaurant_id null, version int, updated_at | One active cart |
 | cart_items | cart_id, dish_id, quantity 1 to 50; PK (cart_id, dish_id) | |
-| confirmations | id, user_id, cart_hash, snapshot jsonb, total, high_value bool, budget_exceeded bool, challenged_at, expires_at, used_at, order_id | See section 6 |
-| orders | id, user_id, restaurant_id, delivery_address jsonb, total, eta_minutes, placed_at, schedule jsonb, cancelled_at, confirmation_id (unique) | Address is a frozen copy. Unique column blocks double orders |
+| confirmations | id, user_id, cart_hash, snapshot jsonb, total, high_value bool, budget_exceeded bool, created_at, challenged_at, expires_at, used_at, order_id | See section 6 |
+| orders | id, user_id, restaurant_id, delivery_address jsonb, total, eta_minutes, eta_prep, eta_travel, placed_at, schedule jsonb, cancelled_at, confirmation_id (unique) | Address is a frozen copy. Unique column blocks double orders. `eta_prep` and `eta_travel` let every order return `{prep, travel, total}` |
 | order_items | order_id, dish_id, dish_name, unit_price, quantity, veg_type, jain_friendly, spice_level, allergens text[]; PK (order_id, dish_id) | Frozen copy, so history survives menu changes. Feeds G2 |
 | order_events | id, order_id, status, created_at; unique (order_id, status) | Timeline; missing rows are filled in when status is computed |
-| conversations | id, user_id, state jsonb, updated_at | Agent state, section 8 |
+| conversations | id, user_id, state jsonb, created_at, updated_at | Agent state, section 8 |
 | messages | id, conversation_id, role, parts jsonb, created_at | |
 
-**Constraints:** `spice_level BETWEEN 0 AND 5`, `price_band BETWEEN 1 AND 4`, `rating BETWEEN 0 AND 5`, `price > 0`, `quantity BETWEEN 1 AND 50`, and foreign keys on every id column.
+**Constraints:** `spice_level BETWEEN 0 AND 5`, `price_band BETWEEN 1 AND 4`, `rating BETWEEN 0 AND 5`, `price > 0`, `prep_minutes > 0`, `quantity BETWEEN 1 AND 50`, `budget IS NULL OR budget > 0`, enum checks on `diet`, `veg_type`, `tokens.kind`, `order_events.status` and `messages.role`, and foreign keys on every id column.
 
 **Indexes:** restaurants (city, is_open, cuisine); dishes (restaurant_id); orders (user_id, placed_at desc); confirmations (user_id, expires_at) where `used_at` is null.
 
-**Seed:** loads the JSON, checks it equals the CSV, and is safe to run twice. It can also create an optional demo account with two past delivered orders, so "your usual" works in a live demo. Its password comes from an env var.
+**Seed:** loads the JSON, checks it equals the CSV, and is safe to run twice (upsert by id). It computes `description_safe` and `description_flagged`. The optional demo account with two past delivered orders (so "your usual" works in a live demo, password from an env var) is **not** in the Phase 0 seed: it needs lane A's password hashing and lane C's order rows, so the integrator adds it.
 
 Every query on a user-owned table takes `userId` and filters by it. No repository method omits it.
 
@@ -60,8 +62,9 @@ CONFIRMATION_TTL_MIN = 10
 HIGH_VALUE_LIMIT = 2000        // strictly greater than triggers
 ROAD_FACTOR = 1.3
 SPEED_KMPH = 30
-SPICY_MIN = 4;  MILD_MAX = 1
-STAGE_SECONDS = { PLACED: 45, ACCEPTED: 45, PREPARING: 60, OUT_FOR_DELIVERY: 60 }  // env override
+SPICY_MIN = 4;  SPICY_RELAXED_MIN = 3;  MILD_MAX = 1
+STAGE_SECONDS = { PLACED: 45, ACCEPTED: 45, PREPARING: 60, OUT_FOR_DELIVERY: 60 }
+  // SIM_STAGE_SECONDS overrides: one number for every stage ("5") or four in order ("45,45,60,60")
 MAX_AGENT_STEPS = 8
 CITY_CENTRE = {
   Bengaluru: [12.9716, 77.5946], Mumbai: [19.0760, 72.8777], Delhi: [28.6139, 77.2090],
@@ -76,9 +79,9 @@ With these values, intent #1 (Bengaluru, veg, no peanut, up to ₹300, 30 minute
 
 | Route | Auth | Notes |
 |---|---|---|
-| POST `/api/auth/signup`, `/login`, `/logout` | cookie | Same error for unknown email and wrong password |
+| POST `/api/auth/signup`, `/login`, `/logout` | cookie | Same error for unknown email and wrong password. Signup takes `{email, password, diet, allergens?, city?, budget?, address_text?}` and creates the profile at once, so every user has a diet |
 | GET, PUT `/api/profile` | cookie | |
-| GET, POST, DELETE `/api/tokens` | cookie | Manage MCP tokens |
+| GET, POST, DELETE `/api/tokens` | cookie | Manage MCP tokens. DELETE takes `{id}` or `/api/tokens/:id` |
 | POST `/api/eval/token` | none | Section 4.1 |
 | GET `/api/restaurants`, `/api/restaurants/:id/menu` | cookie or bearer | Same service as MCP |
 | GET `/api/cart`; PATCH `/api/cart/items` | cookie | Cart panel |
@@ -88,6 +91,8 @@ With these values, intent #1 (Bengaluru, veg, no peanut, up to ₹300, 30 minute
 | POST `/api/chat/confirm` | cookie | Confirm button, same code path as "yes" |
 | GET `/healthz` | none | Process is up |
 | GET `/readyz` | none | Database reachable and 120 restaurants seeded, otherwise 503 |
+
+Bodies and responses are the schemas in `packages/contracts/src/rest.ts`. Errors are `{"error":{...}}` (section 5.1) with the status from `HTTP_STATUS` in `contracts/src/errors.ts`. `PATCH /api/cart/items` is `update_cart`: it sets a quantity, 0 removes. `GET /api/orders/:id` returns the `track_order` shape; its SSE stream sends that same shape as event `status`.
 
 ### 4.1 Eval token
 
@@ -109,6 +114,8 @@ Request `{"diet","allergens","city","budget"}`. Response **200** `{"token":"twg_
 
 Endpoint `/mcp`. All results include `structuredContent` matching the output schema, plus the same JSON as text for older clients. Business failures return `isError: true` with a JSON error. They are not protocol errors, so the model can recover.
 
+Schemas live in `packages/contracts/src/tools.ts` (`TOOLS[name].input / .output / .annotations`). Register `toolInputSchema(name)` as the input schema. Published output schemas set `additionalProperties: false`, and v1 clients validate against them, so send `TOOLS[name].output.parse(result)` as `structuredContent`, never a raw service object. Nullable fields are always present and `null`, never omitted (`empty_reason`, `budget_delta`, `cart.eta`). Every success output that can carry notes has `warnings[{code, message, details}]`.
+
 | Tool | Input | Output (main fields) | Annotations |
 |---|---|---|---|
 | `search_restaurants` | `query?, cuisine?, veg_only?, max_price?, min_rating?, max_eta_minutes?, min_spice?, max_spice?, exclude_allergens?, include_closed?=false, sort?, limit?=10` | `restaurants[{id, name, cuisine, rating, is_open, open_hours, description, travel_minutes, matching_dishes[≤5]}], total_matches, blocked_matches[{name, reasons}], empty_reason?, relaxation_hints[]` | read-only |
@@ -120,7 +127,7 @@ Endpoint `/mcp`. All results include `structuredContent` matching the output sch
 | `place_order` | `confirmation_id, confirm_high_value?=false` | `order{id, status, total, eta, placed_at}` | destructive |
 | `track_order` | `order_id?` (default latest) | `order, status, timeline[], minutes_remaining, can_cancel` | read-only |
 | `cancel_order` | `order_id` | `order, status` | destructive |
-| `get_profile` (extra) | none | `diet, allergens, budget, city` | read-only |
+| `get_profile` (extra) | none | `diet, allergens, custom_allergens, budget, city` | read-only |
 
 Contract details:
 
@@ -129,7 +136,9 @@ Contract details:
 - **`get_menu` returns all 25 dishes**, flagged, safe ones first.
 - **Filters only tighten.** Effective exclusions are the profile's allergens plus `exclude_allergens`. Passing `[]` removes nothing.
 - **Empty results explain themselves.** `empty_reason` says why ("All Chinese dishes contain soy", "No Desserts restaurants in Mumbai"). `relaxation_hints` lists filters that would give results, and never suggests relaxing diet or allergens.
-- **Lenient input:** a preprocess step maps `item_id`/`dishId` → `dish_id`, `qty` → `quantity`, `restaurantId` → `restaurant_id`, `confirmationId` → `confirmation_id`, and numeric strings to numbers. Published schemas show canonical names only.
+- **Lenient input:** a preprocess step maps `item_id`/`itemId`/`dishId`/`dish` → `dish_id`, `qty` → `quantity`, `restaurantId`/`restaurant` → `restaurant_id`, `confirmationId` → `confirmation_id`, `orderId` → `order_id`, any other camelCase form of a canonical key to snake_case, numeric strings to numbers, `"true"`/`"false"` to booleans, a comma string to an array, and drops `null` on optional fields. The canonical key wins if both are sent. Published schemas show canonical names only.
+- **Quantity** is a plain number in the schema; the service rejects anything but an integer 1 to 50 (0 to 50 for `update_cart`) with `INVALID_QUANTITY`, so the model gets a recoverable error rather than a protocol error.
+- **Shapes:** `search_restaurants` also returns `name_matches[{id, name, city, exact}]` and `warnings`. `preview_order` also returns `restaurant{id, name}` and `warnings`; `budget_delta` is `total - budget` when over, `0` when within, `null` with no budget. Orders are one shape everywhere: `{id, restaurant{id, name}, status, items, total, eta{prep, travel, total}, delivery_address, placed_at, cancelled_at}`. `track_order.timeline` lists the statuses reached so far, oldest first.
 - `add_to_cart` on a dish already present **adds** to its quantity. `update_cart` **sets** it.
 
 ### 5.1 Error codes
@@ -151,6 +160,10 @@ Shape: `{"error":{"code","message","details","next_step"}}`
 | `CANNOT_CANCEL` | Already PREPARING or later |
 
 An empty `confirmation_id` should reach our handler and return `CONFIRMATION_REQUIRED`. If the field is missing entirely, schema validation rejects the call; both outcomes place nothing.
+
+REST and auth add these codes: `VALIDATION_ERROR`, `UNAUTHORIZED`, `INVALID_CREDENTIALS`, `EMAIL_TAKEN`, `UNKNOWN_DIET`, `UNKNOWN_CITY`, `TOKEN_NOT_FOUND`, `RATE_LIMITED`, `FEATURE_DISABLED`, `NOT_FOUND`, `NOT_IMPLEMENTED`, `LLM_UNAVAILABLE`, `INTERNAL`. Warning codes (never block): `OUT_OF_DELIVERY_AREA`, `ALLERGEN_NOT_VERIFIABLE`, `BUDGET_EXCEEDED`, `CONSTRAINT_RELAXED`.
+
+Services return business failures as `Result` errors (`ok` / `err` in `contracts/src/errors.ts`) and never throw them, so a transaction can commit and still report an error (section 6, step 6).
 
 ## 6. Preview and place
 
@@ -268,7 +281,9 @@ Role, profile summary (values only), constraints, cart, rules on style (short, n
 
 ### 8.5 Stream events
 
-`text-delta`, `tool-start {name, args}`, `tool-end {name, ok, ms, summary}`, `cart {cart}`, `preview {…}`, `order-status {…}`, `usage {tokens, cost, ms}`, `error`.
+`POST /api/chat` and `/api/chat/confirm` answer with `application/x-ndjson`, one event per line (`ChatStreamEventSchema` in `contracts/src/stream.ts`):
+
+`start {conversation_id, message_id}`, `text-delta {delta}`, `tool-start {call_id, name, args}`, `tool-end {call_id, name, ok, ms, summary, error_code}`, `cart {cart}`, `preview {stage: first|second, preview}`, `order-status {order_id, status, at, order}`, `usage {tokens{input, output, total}, cost, ms, model}`, `error {code, message, retryable}`, `done {conversation_id, message_id}`. The first event is always `start` and the last is `done`.
 
 ### 8.6 Bonus hooks
 
@@ -288,3 +303,5 @@ Dishes carry the familiar Indian veg, egg and non-veg marks plus a Jain badge, a
 ## 10. Environment
 
 `DATABASE_URL, PUBLIC_BASE_URL, LLM_PROVIDER, LLM_MODEL, LLM_API_KEY, LLM_FALLBACK_PROVIDER, LLM_FALLBACK_MODEL, LLM_FALLBACK_API_KEY, EVAL_TOKEN_ENABLED, SIM_STAGE_SECONDS, PORT`
+
+Also: `HOST` (default `0.0.0.0`), `SERVICES` (`fake` until Phase 2, then `real`), `LOCAL_DB=pglite` or `--local` (no-database mode on PGlite, migrated and seeded at boot), `PGLITE_DIR` (persist local mode; in memory when unset), `WEB_DIST`, `TWIGGY_ROOT` (repo root when it cannot be found), and for tests `TEST_DATABASE_URL`.
