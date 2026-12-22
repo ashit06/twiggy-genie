@@ -58,6 +58,8 @@ async function connect(flavour: Flavour, token: string, fetchImpl: typeof fetch)
   if (flavour === 'v1') {
     const client = new ClientV1({ name: 'v1-test', version: '0.0.0' });
     await client.connect(new TransportV1(url, { fetch: fetchImpl, requestInit }));
+    // Listing first makes the client cache output schemas and validate every structuredContent (ajv).
+    await client.listTools();
     const call: Caller = async (name, args = {}) => (await client.callTool({ name, arguments: args })) as AnyResult;
     return {
       call,
@@ -72,6 +74,7 @@ async function connect(flavour: Flavour, token: string, fetchImpl: typeof fetch)
     flavour === 'v2-modern' ? { versionNegotiation: { mode: 'auto' } } : {},
   );
   await client.connect(new StreamableHTTPClientTransport(url, { fetch: fetchImpl, requestInit }));
+  await client.listTools();
   const call: Caller = async (name, args = {}) => (await client.callTool({ name, arguments: args })) as AnyResult;
   return {
     call,
