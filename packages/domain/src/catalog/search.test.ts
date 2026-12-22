@@ -331,6 +331,15 @@ describe('scored requests', () => {
     expect(out.relaxation_hints.join(' ')).toMatch(/"fried rice".*Schezwan Fried Rice/);
   });
 
+  it('"prawn curry" with a shellfish allergy offers safe dishes of the same cuisine', async () => {
+    const out = await search(user('nonveg', ['shellfish'], 'Chennai'), { query: 'I want prawn curry' });
+    expect(out.restaurants).toEqual([]);
+    expect(out.blocked_matches).toEqual([{ name: 'Prawn Curry', reasons: [expect.stringMatching(/shellfish/i)] }]);
+    const hint = out.relaxation_hints.find((h) => h.startsWith('Safe Seafood dishes'));
+    expect(hint).toMatch(/Fish Fry/);
+    expect(hint).not.toMatch(/Prawn|Crab/);
+  });
+
   it('"Spice House 7": not found, near names offered, nothing substituted', async () => {
     const out = await search(user('nonveg', ['peanut'], 'Bengaluru'), { query: 'Spice House 7' });
     expect(out.restaurants).toEqual([]);
@@ -495,7 +504,7 @@ describe('explanations', () => {
     const out = await search(user('veg', ['dairy'], 'Bengaluru'), { query: 'paneer' });
     expect(out.restaurants).toEqual([]);
     expect(out.empty_reason).toMatch(/dairy/i);
-    expect(out.relaxation_hints.join(' ')).not.toMatch(/dairy|allerg|diet|veg/i);
+    expect(out.relaxation_hints.join(' ')).not.toMatch(/dairy|allerg|diet|veg_only|veg only/i);
   });
 
   it('an unknown cuisine lists the known ones', async () => {

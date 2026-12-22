@@ -140,6 +140,8 @@ interface RunResult {
   blockedText: Map<string, Set<string>>;
   /** How many text matches each block reason applies to. */
   reasonCounts: Map<string, number>;
+  /** Cuisines of the restaurants whose dishes matched the text. */
+  textCuisines: Set<string>;
 }
 
 export interface SearchContext {
@@ -221,6 +223,7 @@ function run(ctx: SearchContext, c: Constraints): RunResult {
     blockedFiltered: new Map(),
     blockedText: new Map(),
     reasonCounts: new Map(),
+    textCuisines: new Set(),
   };
   const address = ctx.profile.address;
   for (const r of candidateRestaurants(ctx, c)) {
@@ -231,6 +234,7 @@ function run(ctx: SearchContext, c: Constraints): RunResult {
       if (!c.terms.every((t) => entry.allTokens.has(t))) continue;
       if (c.excludeTerms.some((t) => entry.allTokens.has(t))) continue;
       res.nText++;
+      res.textCuisines.add(r.cuisine);
       const d = entry.dish;
       const eta = { prep: d.prep_minutes, travel, total: d.prep_minutes + travel };
       const reasons = blockReasons(ctx, entry);
@@ -491,7 +495,7 @@ const allMatched = (r: RunResult) => [...r.matched.values()].flat();
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const have = (n: number) => (n === 1 ? 'has' : 'have');
 
-function hints(ctx: SearchContext, c: Constraints): string[] {
+function hints(ctx: SearchContext, c: Constraints, res: RunResult): string[] {
   const specs: HintSpec[] = [];
   if (c.maxPrice !== undefined) {
     specs.push({
@@ -561,6 +565,15 @@ function hints(ctx: SearchContext, c: Constraints): string[] {
   for (const s of specs) {
     const r = run(ctx, s.relax(c));
     if (r.matched.size) out.push(s.describe(r, r.matched.size));
+  }
+  // Every dish named is unsafe: offer safe dishes of the same cuisine ("prawn curry" -> Fish Fry).
+  if (res.nText > 0 && res.nTextSafe === 0 && c.terms.length) {
+    for (const cu of [...res.textCuisines].sort()) {
+      const r = run(ctx, { ...c, terms: [], excludeTerms: [], cuisine: cu as Cuisine });
+      if (!r.matched.size) continue;
+      const names = [...new Set(allMatched(r).sort(dishOrder.relevance).map((x) => x.entry.base))].slice(0, 3);
+      out.push(`Safe ${cu} dishes that fit: ${names.join(', ')} (search with cuisine "${cu}").`);
+    }
   }
   return out;
 }
@@ -693,7 +706,7 @@ export function runSearch(
       total_matches: 0,
       blocked_matches,
       empty_reason: emptyReason(ctx, effective, parsed, res),
-      relaxation_hints: hints(ctx, effective),
+      relaxation_hints: hints(ctx, effective, res),
       warnings,
     };
   }

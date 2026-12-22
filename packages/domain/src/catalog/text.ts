@@ -269,14 +269,19 @@ export function detectName(ws: string[], vocab: QueryVocabulary): { name: NameQu
       rest: [...ws.slice(0, i), ...ws.slice(end)],
     };
   }
-  // 2. Name-like words followed by a number ("spice hut 7", "junction 7"),
-  //    where at least one word is not a food word.
+  // 2. Up to two name-like words followed by a number ("spice hut 7",
+  //    "junction 7"). A word qualifies if restaurant names use it, or if it is
+  //    neither filler nor food (a typo such as "hut"). At least one word must
+  //    come from a real name, and at least one must not be a food word, so
+  //    "biryani for 2" and "order 10 paneer" stay food searches.
+  const nameLike = (w: string) => vocab.nameWords.has(w) || (!FILLER.has(w) && !NUMBER.test(w) && !vocab.food.has(canonicalToken(w)));
   for (let i = 0; i < ws.length; i++) {
     if (!NUMBER.test(ws[i]!)) continue;
     let start = i;
-    while (start > 0 && i - start < 2 && vocab.nameWords.has(ws[start - 1]!)) start--;
+    while (start > 0 && i - start < 2 && nameLike(ws[start - 1]!)) start--;
     if (start === i) continue;
     const stem = ws.slice(start, i);
+    if (!stem.some((w) => vocab.nameWords.has(w))) continue;
     if (stem.every((w) => vocab.food.has(canonicalToken(w)))) continue;
     return {
       name: { text: ws.slice(start, i + 1).join(' '), stem, number: Number(ws[i]) },
