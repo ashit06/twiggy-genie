@@ -322,8 +322,7 @@ describe.each(FLAVOURS)('%s client', (flavour) => {
     expect(noConsent.code).toBe('CONFIRMATION_REQUIRED');
     expect(noConsent.next_step).toMatch(/preview_order/);
 
-    const missing = await s.call('place_order', {});
-    expect(missing.isError).toBe(true);
+    expect(errorOf(await s.call('place_order', {})).code).toBe('VALIDATION_ERROR');
 
     const badQty = errorOf(await s.call('add_to_cart', { dish_id: 'D0001', quantity: 0 }));
     expect(badQty.code).toBe('INVALID_QUANTITY');
@@ -389,9 +388,24 @@ describe.each(FLAVOURS)('%s client', (flavour) => {
     const container = makeContainer();
     const { token } = await evalUser(container, { diet: 'veg' });
     const s = await session(flavour, container, token);
-    const res = await s.call('search_restaurants', { limit: 100 });
-    expect(res.isError).toBe(true);
-    expect(res.content[0]?.text).toContain('limit');
+    for (const [args, field] of [
+      [{ limit: 100 }, 'limit'],
+      [{ min_spice: 3.5 }, 'min_spice'],
+      [{ include_closed: 'yes' }, 'include_closed'],
+    ] as const) {
+      const error = errorOf(await s.call('search_restaurants', args));
+      expect(error.code).toBe('VALIDATION_ERROR');
+      expect(error.message).toContain(field);
+      expect(error.details.issues).toEqual([expect.objectContaining({ field })]);
+      expect(error.next_step).toContain('Accepted arguments: query, cuisine');
+    }
+    const missing = errorOf(await s.call('place_order', {}));
+    expect(missing.code).toBe('VALIDATION_ERROR');
+    expect(missing.details.issues).toEqual([expect.objectContaining({ field: 'confirmation_id' })]);
+    const notAnObject = errorOf(await s.call('get_menu', { restaurant_id: 42 }));
+    expect(notAnObject.code).toBe('RESTAURANT_NOT_FOUND');
+    // Nothing reached the cart or orders.
+    expect(okData('view_cart', await s.call('view_cart')).cart.items).toEqual([]);
   });
 });
 

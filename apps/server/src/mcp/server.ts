@@ -3,6 +3,7 @@ import {
   AuthContextSchema,
   TOOLS,
   err,
+  parseToolInput,
   toolInputSchema,
   type AuthContext,
   type IdGenerator,
@@ -61,6 +62,33 @@ function handlers(s: McpServices): Handlers {
 const unauthenticated = () =>
   Promise.resolve(err('UNAUTHORIZED', 'This call has no authenticated user.'));
 
+/**
+ * The published input schema (canonical names, from toolInputSchema) with a
+ * validate step that lets every argument object through. Validation then
+ * runs in the handler with parseToolInput (same aliases, same rules), so a
+ * bad argument comes back in the one error shape every other failure uses:
+ * {"error":{"code":"VALIDATION_ERROR",...}} with the field names and a next step.
+ */
+export function publishedInputSchema<N extends ToolName>(name: N) {
+  const std = toolInputSchema(name)['~standard'];
+  const standard: typeof std = {
+    ...std,
+    validate: (value: unknown) => ({ value: (value ?? {}) as never }),
+  };
+  return { '~standard': standard } as { readonly '~standard': typeof std };
+}
+
+function invalidArguments(name: ToolName, issues: readonly { path: PropertyKey[]; message: string }[]) {
+  const list = issues.slice(0, 10).map((i) => ({ field: i.path.map(String).join('.') || '(arguments)', problem: i.message }));
+  const fields = TOOLS[name].input.keyof().options.join(', ');
+  return err('VALIDATION_ERROR', `Invalid arguments for ${name}: ${list.map((i) => `${i.field}: ${i.problem}`).join('; ')}`, {
+    details: { issues: list },
+    next_step: fields
+      ? `Fix the listed arguments and call ${name} again. Accepted arguments: ${fields}.`
+      : `Call ${name} again with no arguments.`,
+  });
+}
+
 export function buildMcpServer(deps: McpServerDeps, auth: AuthContext | null): McpServer {
   const server = new McpServer(
     { name: MCP_SERVER_NAME, title: 'Twiggy Genie', version: MCP_SERVER_VERSION },
@@ -69,18 +97,22 @@ export function buildMcpServer(deps: McpServerDeps, auth: AuthContext | null): M
   const h = handlers(deps.services);
   const register = <N extends ToolName>(name: N) => {
     const run = h[name] as (userId: string, input: unknown) => Promise<Result<unknown>>;
+    const call = async (raw: unknown): Promise<Result<unknown>> => {
+      if (!auth) return unauthenticated();
+      const parsed = parseToolInput(name, raw);
+      if (!parsed.success) return invalidArguments(name, parsed.error.issues);
+      return run(auth.userId, parsed.data);
+    };
     server.registerTool(
       name,
       {
         title: TOOLS[name].annotations.title,
         description: TOOL_DESCRIPTIONS[name],
-        inputSchema: toolInputSchema(name),
+        inputSchema: publishedInputSchema(name),
         outputSchema: TOOLS[name].output,
         annotations: TOOLS[name].annotations,
       },
-      // The SDK has already validated and normalised the input with toolInputSchema.
-      (async (input: unknown) =>
-        runTool(name, () => (auth ? run(auth.userId, input ?? {}) : unauthenticated()), deps)),
+      async (raw: unknown) => runTool(name, () => call(raw), deps),
     );
   };
   for (const name of Object.keys(TOOLS) as ToolName[]) register(name);
