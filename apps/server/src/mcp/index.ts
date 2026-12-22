@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { domainError, errorBody, type IdGenerator, type TokenKind } from '@twiggy/contracts';
@@ -74,7 +74,7 @@ export function createMcpApp(deps: McpAppDeps) {
     }),
   );
 
-  app.all('/', async (c) => {
+  const serve = async (c: Context<AppEnv>) => {
     const token = bearerToken(c.req.header('authorization'));
     if (!token) return unauthorized(false);
     const auth = await deps.services.auth.authenticate(token, MCP_TOKEN_KINDS);
@@ -87,7 +87,11 @@ export function createMcpApp(deps: McpAppDeps) {
       return new Response(res.body, { status: 405, headers });
     }
     return res;
-  });
+  };
+
+  app.all('/', serve);
+  // "/mcp/" is a common copy-paste form of the URL; serve it too. Deeper paths stay 404.
+  app.all('/*', (c) => (/^\/mcp\/$/.test(c.req.path) ? serve(c) : c.notFound()));
 
   return app;
 }

@@ -20,7 +20,8 @@ import { testConfig } from '../config';
 import { createContainer, type Container } from '../container';
 import { createMcpApp, bearerToken } from './index';
 import { SERVER_INSTRUCTIONS, TOOL_DESCRIPTIONS } from './descriptions';
-import type { McpServices } from './server';
+import { createMcpHandler } from '@modelcontextprotocol/server';
+import { authFromInfo, mcpServerFactory, toAuthInfo, type McpServices } from './server';
 
 // Lane D contract tests: the real /mcp route (bearer gate + createMcpHandler)
 // over the in-memory fakes, driven by the v2 client (2025 and 2026-07-28
@@ -214,6 +215,17 @@ describe('/mcp bearer gate', () => {
     expect(res.headers.get('access-control-allow-credentials')).toBeNull();
     const unauth = await appFetch(makeContainer())(`${BASE}/mcp`, { method: 'POST', headers: { origin: 'http://localhost:6274' } });
     expect(unauth.headers.get('access-control-expose-headers')).toContain('WWW-Authenticate');
+  });
+
+  it('serves /mcp/ like /mcp, and nothing deeper', async () => {
+    const container = makeContainer();
+    const { token } = await evalUser(container, { diet: 'veg' });
+    const s = await connect('v2-modern', token, ((u: string | URL | Request, i?: RequestInit) =>
+      appFetch(container)(String(u).replace(/\/mcp$/, '/mcp/'), i)) as typeof fetch);
+    open.push(s);
+    expect((await s.listTools()).length).toBe(10);
+    const deeper = await appFetch(container)(`${BASE}/mcp/tools`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+    expect(deeper.status).toBe(404);
   });
 
   it('parses bearer headers strictly', () => {
@@ -446,6 +458,28 @@ describe('unexpected failures', () => {
     open.push(s);
     const data = okData('get_profile', await s.call('get_profile'));
     expect(Object.keys(data).sort()).toEqual(['allergens', 'budget', 'city', 'custom_allergens', 'diet']);
+  });
+});
+
+describe('identity reaches the tools only through authInfo', () => {
+  it('a server built without authInfo answers every tool with UNAUTHORIZED', async () => {
+    const container = makeContainer();
+    const handler = createMcpHandler(
+      mcpServerFactory({ services: container, ids: new SequentialIds(), logger: { error: () => {} } }),
+    );
+    const fetchImpl = (url: string | URL | Request, init?: RequestInit) => handler.fetch(new Request(url, init));
+    const s = await connect('v1', 'unused', fetchImpl as typeof fetch);
+    open.push(s);
+    for (const name of ['get_profile', 'view_cart', 'preview_order'] as const) {
+      expect(errorOf(await s.call(name)).code).toBe('UNAUTHORIZED');
+    }
+  });
+
+  it('round-trips the auth context and rejects malformed extra data', () => {
+    const auth = { userId: 'usr_1', tokenId: 'tok_1', kind: 'mcp' as const, isEval: false };
+    expect(authFromInfo(toAuthInfo('twg_x', auth))).toEqual(auth);
+    expect(authFromInfo(undefined)).toBeNull();
+    expect(authFromInfo({ token: 't', clientId: 'c', scopes: [], extra: { twiggy: { userId: 'usr_1' } } })).toBeNull();
   });
 });
 
