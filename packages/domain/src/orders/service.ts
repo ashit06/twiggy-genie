@@ -1,0 +1,496 @@
+import { and, desc, eq } from 'drizzle-orm';
+import { confirmations, orderEvents, orderItems, orders, profiles, type Database, type Transaction } from '@twiggy/db';
+import {
+  CONFIRMATION_TTL_MIN,
+  HIGH_VALUE_LIMIT,
+  STAGE_SECONDS,
+  err,
+  ok,
+  warning,
+  type CancelOrderInput,
+  type CancelOrderOutput,
+  type CartItem,
+  type CatalogService,
+  type Clock,
+  type Dish,
+  type Eta,
+  type GuardrailService,
+  type IdGenerator,
+  type Order,
+  type OrderEventBus,
+  type OrderService,
+  type OrderStatusEvent,
+  type PlaceOrderInput,
+  type PlaceOrderOutput,
+  type PreviewOrderOutput,
+  type Profile,
+  type ProfileService,
+  type Restaurant,
+  type Result,
+  type StageSeconds,
+  type TrackOrderInput,
+  type TrackOrderOutput,
+  type Warning,
+} from '@twiggy/contracts';
+import { cartHash } from './cart-hash';
+import {
+  clearCart,
+  findOrder,
+  loadItems,
+  readCartLocked,
+  syncEvents,
+  timing,
+  toOrder,
+  toTrack,
+  type LiveCart,
+  type OrderRow,
+} from './rows';
+import { buildSchedule, canCancelStatus, statusAt } from './status';
+
+// Real OrderService on Postgres (LLD 6). Cart, confirmations and orders are
+// read from their tables inside the transaction; profile, catalogue and
+// guardrails come through their service interfaces.
+//
+// The profile is read before each transaction opens, never inside it: a
+// transaction holds a pooled connection, and a profile read on a second
+// connection could wait forever when every connection is held by a place call.
+// Inside the transaction the profile row is locked and its updated_at compared,
+// so the guards always run on the profile that is current at commit.
+
+export type OrderProfileSource = Pick<ProfileService, 'get'>;
+export type OrderCatalog = Pick<CatalogService, 'getRestaurant' | 'getDish' | 'eta'>;
+export type OrderGuardrails = Pick<GuardrailService, 'assertDishAllowed' | 'checkDeliveryArea'>;
+
+export interface OrderServiceDeps {
+  db: Database;
+  clock: Clock;
+  ids: IdGenerator;
+  profiles: OrderProfileSource;
+  catalog: OrderCatalog;
+  guardrails: OrderGuardrails;
+  bus: OrderEventBus;
+  /** Simulated stage lengths; SIM_STAGE_SECONDS in the server config. */
+  stageSeconds?: StageSeconds;
+  /** How often place re-reads a profile that changed under it. Default 3. */
+  profileAttempts?: number;
+}
+
+/** A cart that passed every check, ready to preview or to order. */
+interface CheckedCart {
+  restaurant: Restaurant;
+  items: CartItem[];
+  dishes: Dish[];
+  total: number;
+  eta: Eta;
+  warnings: Warning[];
+}
+
+type PlaceOutcome =
+  | { kind: 'done'; result: Result<PlaceOrderOutput>; events: OrderStatusEvent[] }
+  | { kind: 'profile-changed' };
+
+const PREVIEW_AGAIN = 'Call preview_order again and show the new preview to the user.';
+
+export function createOrderService(deps: OrderServiceDeps): OrderService {
+  return new PostgresOrderService(deps);
+}
+
+export class PostgresOrderService implements OrderService {
+  private readonly stageSeconds: StageSeconds;
+  private readonly profileAttempts: number;
+
+  constructor(private readonly deps: OrderServiceDeps) {
+    this.stageSeconds = deps.stageSeconds ?? { ...STAGE_SECONDS };
+    this.profileAttempts = Math.max(1, deps.profileAttempts ?? 3);
+  }
+
+  /* -------------------------------- preview ------------------------------- */
+
+  async preview(userId: string): Promise<Result<PreviewOrderOutput>> {
+    const profile = await this.deps.profiles.get(userId);
+    if (!profile.ok) return profile;
+    const p = profile.value;
+
+    return this.deps.db.transaction(async (tx) => {
+      const live = await readCartLocked(tx, userId, 'share');
+      const checked = this.checkCart(live, p);
+      if (!checked.ok) return checked;
+      const c = checked.value;
+
+      const now = this.deps.clock.now();
+      const highValue = c.total > HIGH_VALUE_LIMIT;
+      const budgetExceeded = p.budget !== null && c.total > p.budget;
+      const budgetDelta = p.budget === null ? null : Math.max(0, c.total - p.budget);
+      const warnings = [...c.warnings];
+      if (budgetExceeded) {
+        warnings.push(
+          warning('BUDGET_EXCEEDED', `The total ₹${c.total} is ₹${budgetDelta} over your ₹${p.budget} budget.`, {
+            total: c.total,
+            budget: p.budget,
+            budget_delta: budgetDelta,
+          }),
+        );
+      }
+
+      const snapshot: Omit<PreviewOrderOutput, 'confirmation_id'> = {
+        expires_at: new Date(now.getTime() + CONFIRMATION_TTL_MIN * 60_000).toISOString(),
+        restaurant: { id: c.restaurant.id, name: c.restaurant.name },
+        items: c.items,
+        total: c.total,
+        eta: c.eta,
+        delivery_address: { ...p.address },
+        high_value: highValue,
+        budget_exceeded: budgetExceeded,
+        budget_delta: budgetDelta,
+        message: previewMessage(c, p, highValue, budgetExceeded, budgetDelta),
+        warnings,
+      };
+      const id = this.deps.ids.confirmationId();
+      await tx.insert(confirmations).values({
+        id,
+        userId,
+        cartHash: this.hash(userId, live, p),
+        snapshot,
+        total: c.total,
+        highValue,
+        budgetExceeded,
+        createdAt: now,
+        expiresAt: new Date(snapshot.expires_at),
+      });
+      return ok({ confirmation_id: id, ...snapshot });
+    });
+  }
+
+  /* --------------------------------- place -------------------------------- */
+
+  async place(userId: string, input: PlaceOrderInput): Promise<Result<PlaceOrderOutput>> {
+    const confirmationId = typeof input.confirmation_id === 'string' ? input.confirmation_id.trim() : '';
+    if (!confirmationId) {
+      return err('CONFIRMATION_REQUIRED', 'An order needs a confirmation id from preview_order and the user\'s consent.', {
+        next_step: 'Call preview_order, show the preview to the user and ask them to confirm.',
+      });
+    }
+    const confirmHighValue = input.confirm_high_value === true;
+
+    for (let attempt = 0; attempt < this.profileAttempts; attempt++) {
+      const profile = await this.deps.profiles.get(userId);
+      if (!profile.ok) return profile;
+      const outcome = await this.deps.db.transaction((tx) =>
+        this.placeInTransaction(tx, userId, confirmationId, confirmHighValue, profile.value),
+      );
+      if (outcome.kind === 'profile-changed') continue;
+      // Publish only after commit, so a listener never sees an order that rolled back.
+      for (const event of outcome.events) this.deps.bus.publish(event);
+      return outcome.result;
+    }
+    return err('CONFIRMATION_STALE', 'Your profile kept changing while the order was being placed. Nothing was ordered.', {
+      next_step: PREVIEW_AGAIN,
+    });
+  }
+
+  private async placeInTransaction(
+    tx: Transaction,
+    userId: string,
+    confirmationId: string,
+    confirmHighValue: boolean,
+    profile: Profile,
+  ): Promise<PlaceOutcome> {
+    const done = (result: Result<PlaceOrderOutput>, events: OrderStatusEvent[] = []): PlaceOutcome => ({
+      kind: 'done',
+      result,
+      events,
+    });
+
+    // 1. The confirmation, by id and user, locked. Concurrent calls queue here.
+    const [cnf] = await tx
+      .select()
+      .from(confirmations)
+      .where(and(eq(confirmations.id, confirmationId), eq(confirmations.userId, userId)))
+      .for('update');
+    if (!cnf) {
+      // Unknown id and another user's id look the same (LLD 5.1).
+      return done(
+        err('CONFIRMATION_INVALID', 'That confirmation id is not valid for you.', { next_step: PREVIEW_AGAIN }),
+      );
+    }
+    // 2. Already used.
+    if (cnf.usedAt) {
+      return done(
+        err('CONFIRMATION_USED', 'This confirmation was already used to place an order.', {
+          details: { order_id: cnf.orderId },
+          next_step: 'Use track_order to follow that order. Preview again only if the user wants another order.',
+        }),
+      );
+    }
+    // 3. Expired. Read the clock after the lock: a call may have waited on it.
+    const now = this.deps.clock.now();
+    if (now.getTime() >= cnf.expiresAt.getTime()) {
+      return done(
+        err('CONFIRMATION_EXPIRED', `The preview expired after ${CONFIRMATION_TTL_MIN} minutes.`, {
+          details: { expires_at: cnf.expiresAt.toISOString() },
+          next_step: PREVIEW_AGAIN,
+        }),
+      );
+    }
+
+    // The profile read before this transaction must still be the stored one.
+    // FOR SHARE holds off a profile update until this order commits.
+    const [stored] = await tx
+      .select({ updatedAt: profiles.updatedAt })
+      .from(profiles)
+      .where(eq(profiles.userId, userId))
+      .for('share');
+    if (stored && stored.updatedAt.getTime() !== Date.parse(profile.updated_at)) return { kind: 'profile-changed' };
+
+    // 4. The live cart and address must hash to what was previewed. The cart
+    // row is locked, so no cart change can slip in before this order commits.
+    const live = await readCartLocked(tx, userId, 'update');
+    if (this.hash(userId, live, profile) !== cnf.cartHash) {
+      return done(
+        err('CONFIRMATION_STALE', 'The cart or delivery address changed after the preview. Nothing was ordered.', {
+          next_step: PREVIEW_AGAIN,
+        }),
+      );
+    }
+
+    // 5. Open, city, allergen and diet checks again, with the current profile.
+    const checked = this.checkCart(live, profile);
+    if (!checked.ok) return done(checked);
+    const c = checked.value;
+
+    // 6. Second confirmation above the limit. The challenge write must commit,
+    // so this returns (never throws) and the transaction commits.
+    if (cnf.highValue) {
+      if (!cnf.challengedAt) {
+        await tx.update(confirmations).set({ challengedAt: now }).where(eq(confirmations.id, cnf.id));
+        return done(this.highValueError(cnf.total));
+      }
+      if (!confirmHighValue) return done(this.highValueError(cnf.total));
+    }
+
+    // 7. Insert the order with frozen items and address, mark the
+    // confirmation used, clear the cart.
+    const orderId = this.deps.ids.id('ord');
+    const row: OrderRow = {
+      id: orderId,
+      userId,
+      restaurantId: c.restaurant.id,
+      deliveryAddress: { ...profile.address },
+      total: c.total,
+      etaMinutes: c.eta.total,
+      etaPrep: c.eta.prep,
+      etaTravel: c.eta.travel,
+      placedAt: now,
+      schedule: buildSchedule(now, this.stageSeconds),
+      cancelledAt: null,
+      confirmationId: cnf.id,
+    };
+    await tx.insert(orders).values(row);
+    const itemRows = c.items.map((i) => ({
+      orderId,
+      dishId: i.dish_id,
+      dishName: i.name,
+      unitPrice: i.unit_price,
+      quantity: i.quantity,
+      vegType: i.veg_type,
+      jainFriendly: i.jain_friendly,
+      spiceLevel: i.spice_level,
+      allergens: [...i.allergens],
+    }));
+    await tx.insert(orderItems).values(itemRows);
+    const events = await syncEvents(tx, row, now, this.deps.ids);
+    await tx.update(confirmations).set({ usedAt: now, orderId }).where(eq(confirmations.id, cnf.id));
+    await clearCart(tx, live, now);
+
+    return done(ok({ order: toOrder(row, itemRows, c.restaurant.name, now) }), events);
+  }
+
+  private highValueError(total: number) {
+    return err(
+      'HIGH_VALUE_CONFIRMATION_REQUIRED',
+      `The total ₹${total} is above ₹${HIGH_VALUE_LIMIT}. Ask the user to confirm this amount a second time.`,
+      {
+        details: { total, limit: HIGH_VALUE_LIMIT },
+        next_step: 'After a second explicit yes from the user, call place_order again with confirm_high_value: true.',
+      },
+    );
+  }
+
+  /* ------------------------------ track, list ----------------------------- */
+
+  async track(userId: string, input: TrackOrderInput): Promise<Result<TrackOrderOutput>> {
+    const db = this.deps.db;
+    let row: OrderRow | null;
+    if (input.order_id !== undefined) {
+      row = await findOrder(db, userId, input.order_id);
+    } else {
+      const [latest] = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.userId, userId))
+        .orderBy(desc(orders.placedAt), desc(orders.id))
+        .limit(1);
+      row = latest ?? null;
+    }
+    if (!row) {
+      return err('ORDER_NOT_FOUND', input.order_id !== undefined ? `No order ${input.order_id}.` : 'You have no orders yet.', {
+        next_step: 'Use the order id returned by place_order.',
+      });
+    }
+    const items = (await loadItems(db, [row.id])).get(row.id) ?? [];
+    return ok(toTrack(row, items, this.restaurantName(row.restaurantId), this.deps.clock.now()));
+  }
+
+  async list(userId: string): Promise<Result<Order[]>> {
+    const db = this.deps.db;
+    const rows = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.userId, userId))
+      .orderBy(desc(orders.placedAt), desc(orders.id));
+    const items = await loadItems(
+      db,
+      rows.map((r) => r.id),
+    );
+    const now = this.deps.clock.now();
+    return ok(rows.map((r) => toOrder(r, items.get(r.id) ?? [], this.restaurantName(r.restaurantId), now)));
+  }
+
+  /* -------------------------------- cancel -------------------------------- */
+
+  async cancel(userId: string, input: CancelOrderInput): Promise<Result<CancelOrderOutput>> {
+    const outcome = await this.deps.db.transaction(async (tx) => {
+      const row = await findOrder(tx, userId, input.order_id, 'update');
+      if (!row) return { result: err('ORDER_NOT_FOUND', `No order ${input.order_id}.`), events: [] };
+      const now = this.deps.clock.now();
+      const status = statusAt(timing(row), now);
+      if (!canCancelStatus(status)) {
+        return {
+          result: err(
+            'CANNOT_CANCEL',
+            status === 'CANCELLED'
+              ? 'This order is already cancelled.'
+              : `The order is ${status}; it can be cancelled only before the kitchen starts preparing it.`,
+            { details: { status } },
+          ),
+          events: [],
+        };
+      }
+      await tx
+        .update(orders)
+        .set({ cancelledAt: now })
+        .where(and(eq(orders.id, row.id), eq(orders.userId, userId)));
+      const cancelled: OrderRow = { ...row, cancelledAt: now };
+      const known = await tx
+        .select({ status: orderEvents.status })
+        .from(orderEvents)
+        .where(eq(orderEvents.orderId, row.id));
+      const events = await syncEvents(tx, cancelled, now, this.deps.ids, new Set(known.map((k) => k.status)));
+      const items = (await loadItems(tx, [row.id])).get(row.id) ?? [];
+      const view = toTrack(cancelled, items, this.restaurantName(row.restaurantId), now);
+      return { result: ok({ order: view.order, status: view.status }) as Result<CancelOrderOutput>, events };
+    });
+    for (const event of outcome.events) this.deps.bus.publish(event);
+    return outcome.result;
+  }
+
+  /* -------------------------------- helpers ------------------------------- */
+
+  private restaurantName(id: string): string {
+    return this.deps.catalog.getRestaurant(id)?.name ?? id;
+  }
+
+  private hash(userId: string, live: LiveCart, profile: Profile): string {
+    return cartHash({
+      userId,
+      restaurantId: live.restaurantId,
+      lines: live.lines.map((l) => ({
+        dish_id: l.dishId,
+        quantity: l.quantity,
+        // An unknown dish hashes with price 0; checkCart rejects it anyway.
+        unit_price: this.deps.catalog.getDish(l.dishId)?.price ?? 0,
+      })),
+      address: profile.address,
+    });
+  }
+
+  /** Not empty, restaurant open and in the delivery city, every dish allowed for this profile. */
+  private checkCart(live: LiveCart, profile: Profile): Result<CheckedCart> {
+    if (!live.lines.length) {
+      return err('CART_EMPTY', 'Your cart is empty.', { next_step: 'Add a dish with add_to_cart first.' });
+    }
+    const { catalog, guardrails } = this.deps;
+    const dishes: Dish[] = [];
+    for (const line of live.lines) {
+      const dish = catalog.getDish(line.dishId);
+      if (!dish) return err('DISH_NOT_FOUND', `Dish ${line.dishId} is no longer on the menu.`, { next_step: 'Remove it from the cart.' });
+      dishes.push(dish);
+    }
+    const restaurantId = live.restaurantId ?? dishes[0]!.restaurant_id;
+    const restaurant = catalog.getRestaurant(restaurantId);
+    if (!restaurant) return err('RESTAURANT_NOT_FOUND', `Restaurant ${restaurantId} was not found.`);
+    if (dishes.some((d) => d.restaurant_id !== restaurant.id)) {
+      return err('CART_RESTAURANT_CONFLICT', 'Your cart holds dishes from more than one restaurant.', {
+        next_step: 'Keep dishes from one restaurant only.',
+      });
+    }
+    if (!restaurant.is_open) {
+      return err('RESTAURANT_CLOSED', `${restaurant.name} is closed right now.`, {
+        details: { restaurant_id: restaurant.id },
+        next_step: 'Pick an open restaurant.',
+      });
+    }
+    const area = guardrails.checkDeliveryArea(restaurant, profile.address);
+    if (!area.ok) return area;
+
+    const warnings: Warning[] = [];
+    const seen = new Set<string>();
+    for (const dish of dishes) {
+      const allowed = guardrails.assertDishAllowed(dish, restaurant, profile);
+      if (!allowed.ok) return allowed;
+      for (const w of allowed.value.warnings) {
+        const key = `${w.code}:${w.message}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          warnings.push(w);
+        }
+      }
+    }
+
+    const items: CartItem[] = live.lines.map((line, i) => {
+      const d = dishes[i]!;
+      return {
+        dish_id: d.id,
+        name: d.name,
+        unit_price: d.price,
+        quantity: line.quantity,
+        line_total: d.price * line.quantity,
+        veg_type: d.veg_type,
+        jain_friendly: d.jain_friendly,
+        spice_level: d.spice_level,
+        allergens: [...d.allergens],
+        prep_minutes: d.prep_minutes,
+      };
+    });
+    const total = items.reduce((sum, i) => sum + i.line_total, 0);
+    const eta = catalog.eta(restaurant, profile.address, Math.max(...dishes.map((d) => d.prep_minutes)));
+    return ok({ restaurant, items, dishes, total, eta, warnings });
+  }
+}
+
+function previewMessage(
+  c: CheckedCart,
+  p: Profile,
+  highValue: boolean,
+  budgetExceeded: boolean,
+  budgetDelta: number | null,
+): string {
+  const count = c.items.reduce((n, i) => n + i.quantity, 0);
+  const parts = [
+    `${count} item${count === 1 ? '' : 's'} from ${c.restaurant.name}, total ₹${c.total}, arriving in about ${c.eta.total} minutes at ${p.address.text}.`,
+  ];
+  if (budgetExceeded) parts.push(`This is ₹${budgetDelta} over your ₹${p.budget} budget.`);
+  if (highValue) parts.push(`The total is above ₹${HIGH_VALUE_LIMIT}, so placing it needs a second confirmation.`);
+  parts.push('Show this preview to the user and place the order only after they say yes.');
+  return parts.join(' ');
+}
