@@ -79,6 +79,13 @@ describe('route modules are mounted', () => {
     expect(ErrorBodySchema.parse(await res.json()).error.code).toBe(code);
   });
 
+  it('POST /mcp is mounted and asks for a bearer token', async () => {
+    const res = await createApp(container).request('/mcp', { method: 'POST' });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toBe('Bearer realm="twiggy-genie"');
+    expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('UNAUTHORIZED');
+  });
+
   it('POST /api/auth/logout is mounted and answers 204 without a session', async () => {
     const res = await createApp(container).request('/api/auth/logout', { method: 'POST' });
     expect(res.status).toBe(204);
@@ -87,7 +94,6 @@ describe('route modules are mounted', () => {
   it.each([
     ['POST', '/api/chat'],
     ['POST', '/api/chat/confirm'],
-    ['POST', '/mcp'],
   ])('%s %s answers with the stub (501 NOT_IMPLEMENTED)', async (method, path) => {
     const res = await createApp(container).request(path, { method });
     expect(res.status).toBe(501);
