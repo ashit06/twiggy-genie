@@ -147,7 +147,8 @@ export function createGroupService(deps: GroupServiceDeps): GroupService {
       .select()
       .from(groupMembers)
       .where(and(eq(groupMembers.groupId, groupId), isNull(groupMembers.leftAt)))
-      .orderBy(asc(groupMembers.joinedAt), asc(groupMembers.id));
+      // Host first, then guests in join order.
+      .orderBy(sql`${groupMembers.role} = 'host' DESC`, asc(groupMembers.joinedAt), asc(groupMembers.id));
   }
 
   const joinOrderOf = (members: readonly MemberRow[]) =>
