@@ -14,7 +14,7 @@ import {
   type ToolInputRaw,
 } from '@twiggy/contracts';
 import { loadDataset, loadRawDataset } from '@twiggy/db';
-import { FakeGuardrailService } from '@twiggy/fakes';
+import { createGuardrailService } from '../guardrails';
 import { catalogDataFromDataset, createCatalogService, travelMinutes, type RealCatalogService } from './index';
 import { StaticProfiles } from './testing';
 
@@ -22,7 +22,7 @@ import { StaticProfiles } from './testing';
 // here from the raw JSON, so a bug shared with the guardrails cannot hide.
 
 const raw = loadRawDataset();
-const guards = new FakeGuardrailService();
+const guards = createGuardrailService();
 const profiles = new StaticProfiles(guards);
 let catalog: RealCatalogService;
 

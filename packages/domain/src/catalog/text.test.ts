@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { loadDataset } from '@twiggy/db';
-import { FakeGuardrailService } from '@twiggy/fakes';
+import { createGuardrailService } from '../guardrails';
 import { catalogDataFromDataset } from './data';
 import { buildIndex, diversePick, lookupNames, vocabularyFor } from './search';
 import { MAX_QUERY_CHARS, MAX_QUERY_WORDS, baseDishName, editDistance, fuzzyFood, parseQuery, singular } from './text';
 
 const data = catalogDataFromDataset(loadDataset());
 const index = buildIndex(data.restaurants, data.dishes);
-const vocab = vocabularyFor(index, new FakeGuardrailService());
+const vocab = vocabularyFor(index, createGuardrailService());
 const parse = (q: string) => parseQuery(q, vocab);
 
 describe('parseQuery', () => {

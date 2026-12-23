@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import { FakeClock, SequentialIds, unwrap, type CartService, type Result } from '@twiggy/contracts';
 import { carts, users, type DbHandle } from '@twiggy/db';
 import { createPgTestDb } from '@twiggy/db/testing';
-import { FakeGuardrailService } from '@twiggy/fakes';
+import { createGuardrailService } from '../guardrails';
 import { createCatalogService, loadCatalogData } from '../catalog';
 import { StaticProfiles } from '../catalog/testing';
 import { createCartService } from './index';
@@ -15,7 +15,7 @@ import { createCartService } from './index';
 
 let h: DbHandle & { url: string };
 let cart: CartService;
-const guards = new FakeGuardrailService();
+const guards = createGuardrailService();
 const profiles = new StaticProfiles(guards);
 
 beforeAll(async () => {
