@@ -441,7 +441,9 @@ describe('providers at the route', () => {
     const u = await signup(container, { diet: 'veg' });
     const r = await chat(app, u.cookie, 'some dosa please');
     expect(r.text).toContain('Fallback here.');
-    expect(eventsOf(r, 'usage')[0]?.model).toBe('backup');
+    // The primary answered the intent extraction (the scripted model now
+    // implements doGenerate); the tool loop's failed call went to the backup.
+    expect(eventsOf(r, 'usage')[0]?.model).toBe('primary + backup');
     expect(eventsOf(r, 'error')).toHaveLength(0);
   });
 

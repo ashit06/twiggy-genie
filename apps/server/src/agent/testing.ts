@@ -36,16 +36,26 @@ const usage = { inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cac
 export function scriptedModel(script: (ScriptStep | ScriptFn)[], opts: { extraction?: (text: string) => unknown; fallbackStep?: ScriptStep } = {}) {
   let i = 0;
   let callNo = 0;
+  const extract = (options: V4CallOptions) => {
+    const view = readPrompt(options);
+    const m = /<message>\n?([\s\S]*?)\n?<\/message>/.exec(view.lastUser);
+    const text = m?.[1] ?? view.lastUser;
+    return JSON.stringify(opts.extraction ? opts.extraction(text) : parseIntentRules(text));
+  };
   const model = new MockLanguageModelV4({
     provider: 'scripted',
     modelId: 'scripted',
+    // Intent extraction uses generateText (doGenerate): answered from `extraction` or the rule parser.
+    doGenerate: async (options) => {
+      if (options.responseFormat?.type !== 'json') throw new Error('scriptedModel: only structured extraction is generated');
+      const text = extract(options as V4CallOptions);
+      return { content: [{ type: 'text', text }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] };
+    },
     doStream: async (options) => {
       const view = readPrompt(options as V4CallOptions);
       let step: ScriptStep;
       if (options.responseFormat?.type === 'json') {
-        const m = /<message>\n?([\s\S]*?)\n?<\/message>/.exec(view.lastUser);
-        const text = m?.[1] ?? view.lastUser;
-        step = { text: JSON.stringify(opts.extraction ? opts.extraction(text) : parseIntentRules(text)) };
+        step = { text: extract(options as V4CallOptions) };
       } else {
         const next = script[i++];
         const s = next ?? opts.fallbackStep ?? { text: 'Done.' };
