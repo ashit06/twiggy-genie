@@ -19,7 +19,7 @@ import {
 } from '@twiggy/contracts';
 import type { CatalogData } from './data';
 import { computeEta, travelMinutes } from './geo';
-import { buildIndex, runSearch, vocabularyFor, type CatalogIndex } from './search';
+import { buildIndex, runSearch, truncatedWarning, vocabularyFor, type CatalogIndex } from './search';
 import { baseDishName, parseQuery } from './text';
 
 export interface CatalogDeps {
@@ -102,6 +102,7 @@ export function createCatalogService(deps: CatalogDeps): RealCatalogService {
         a.id.localeCompare(b.id),
     );
     const warnings: Warning[] = [];
+    if (parsed.truncated) warnings.push(truncatedWarning(input.query ?? ''));
     const area = guards.checkDeliveryArea(r, profile.address);
     if (!area.ok) {
       warnings.push(warning('OUT_OF_DELIVERY_AREA', area.error.message, { restaurant_city: r.city, address_city: profile.address.city }));

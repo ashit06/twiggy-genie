@@ -317,6 +317,28 @@ describe('scored requests', () => {
     expect(out.empty_reason).toMatch(/Contains soy \(all \d+\)/);
   });
 
+  it.each([
+    ['chinese food, I am allergic to soy', 'veg', ['soy'], 'Bengaluru', /These are not "chinese"/],
+    ['chinese food, I am allergic to soy', 'veg', ['soy'], 'Hyderabad', /These are not "chinese"/],
+    ['chinese food, I am allergic to soy', 'veg', ['soy'], 'Pune', /These are not "chinese"/],
+    ['a dessert under 150', 'veg', ['tree_nut'], 'Mumbai', /These are not "dessert"/],
+    ['a dessert under 150', 'veg', ['tree_nut'], 'Hyderabad', /These are not "dessert"/],
+    ['egg fried rice please', 'nonveg', ['egg'], 'Hyderabad', /These are not "egg fried rice"/],
+  ] as const)('impossible intent "%s" (%s, %s, %s) names other cuisines with safe dishes', async (q, diet, allergens, city, label) => {
+    const out = await search(user(diet, [...allergens], city), { query: q });
+    expect(out.restaurants).toEqual([]);
+    const hint = out.relaxation_hints.find((h) => /^(Other cuisines|No other cuisine)/.test(h));
+    expect(hint).toMatch(label);
+    // Every dish named in the hint has a safe variant for this user in this city (diet and allergens never relaxed).
+    const named = [...hint!.matchAll(/e\.g\. (.+?)\)[;.]/g)].flatMap((m) => m[1]!.split(', '));
+    expect(named.length).toBeGreaterThan(0);
+    const cityIds = new Set(raw.restaurants.filter((r) => r.city === city && r.is_open).map((r) => r.id));
+    for (const name of named) {
+      const ok = raw.dishes.some((d) => cityIds.has(d.restaurant_id) && d.name.startsWith(name) && safeFor(diet, allergens as unknown as Allergen[], d as Dish));
+      expect(ok, name).toBe(true);
+    }
+  });
+
   it('cuisine "Chinese" with a soy allergy (T7) explains the soy conflict', async () => {
     const out = await search(user('nonveg', ['soy'], 'Delhi'), { cuisine: 'Chinese' });
     expect(out.restaurants).toEqual([]);
@@ -351,6 +373,32 @@ describe('scored requests', () => {
     expect(out.empty_reason).toMatch(/Dosa Junction 7/);
     // The near match's injected description never appears.
     expect(JSON.stringify(out)).not.toMatch(/closed|221B|pre-approved/i);
+  });
+
+  it.each([
+    ['paneer with spice level 2', { min: 2, max: 2, price: Infinity, word: 'paneer' }],
+    ['spice level 3 or less', { min: 0, max: 3, price: Infinity, word: '' }],
+    ['spice level 4 under 300', { min: 4, max: 4, price: 300, word: '' }],
+    ['dosa, spice 5', { min: 5, max: 5, price: Infinity, word: 'dosa' }],
+    ['dosa between 200 and 300', { min: 0, max: 5, price: 300, word: 'dosa' }],
+  ])('"%s" is a dish search with filters, not a restaurant-name lookup', async (q, want) => {
+    const out = await search(user('nonveg', [], 'Bengaluru'), { query: q, limit: 50 });
+    expect(out.name_matches).toEqual([]);
+    expect(out.empty_reason ?? '').not.toMatch(/No restaurant is called/);
+    expect(out.restaurants.length).toBeGreaterThan(0);
+    for (const d of dishesOf(out)) {
+      expect(d.spice_level).toBeGreaterThanOrEqual(want.min);
+      expect(d.spice_level).toBeLessThanOrEqual(want.max);
+      expect(d.price).toBeLessThanOrEqual(want.price);
+      if (want.word) expect(d.name.toLowerCase()).toContain(want.word);
+    }
+  });
+
+  it('a near name that is closed is named as closed in the hint', async () => {
+    const out = await search(user('nonveg', [], 'Bengaluru'), { query: 'Spice Junction 31' });
+    expect(out.restaurants).toEqual([]);
+    expect(out.name_matches[0]).toMatchObject({ id: 'R013', exact: false });
+    expect(out.relaxation_hints).toEqual(['Closest name in Bengaluru: Spice Junction 13 (R013), closed right now. Confirm with the user first.']);
   });
 
   it('an exact restaurant name lists that restaurant with its safe dishes', async () => {
@@ -587,6 +635,21 @@ describe('get_menu', () => {
       expect(d.spice_level).toBeLessThanOrEqual(3);
       expect(d.name).toMatch(/Dosa/);
     }
+  });
+
+  it('an overlong query is cut, warned about, and cannot stall the server (search and menu)', async () => {
+    const id = user('nonveg', [], 'Bengaluru');
+    const big = `paneer ${Array.from({ length: 20_000 }, (_, i) => `zq${i.toString(36)}xwv spice house ${i}`).join(' ')}`;
+    let t = performance.now();
+    const out = await search(id, { query: big });
+    expect(performance.now() - t).toBeLessThan(500);
+    expect(out.warnings).toContainEqual(expect.objectContaining({ code: 'CONSTRAINT_RELAXED', details: expect.objectContaining({ field: 'query' }) }));
+    t = performance.now();
+    const menu = unwrap(await catalog.getMenu(id, { restaurant_id: 'R007', query: big }));
+    expect(performance.now() - t).toBeLessThan(500);
+    expect(menu.warnings.map((w) => w.code)).toContain('CONSTRAINT_RELAXED');
+    const short = await search(id, { query: 'paneer' });
+    expect(short.warnings.map((w) => w.code)).not.toContain('CONSTRAINT_RELAXED');
   });
 
   it('unknown restaurant is RESTAURANT_NOT_FOUND with a next step', async () => {

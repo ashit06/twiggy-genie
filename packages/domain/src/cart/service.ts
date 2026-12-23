@@ -229,10 +229,8 @@ export function createCartService(deps: CartDeps): CartService {
 
       if (m.mode === 'set' && quantity === 0) {
         if (!existing) {
-          return err('DISH_NOT_FOUND', `${dish.name} (${dish.id}) is not in your cart.`, {
-            details: { dish_id: dish.id },
-            next_step: 'Call view_cart to see the dish ids in the cart.',
-          });
+          // Already absent: update_cart is idempotent, so a retried remove succeeds and changes nothing (no version bump).
+          return ok(await snapshot(tx, cart.id, profile));
         }
         await tx.delete(cartItems).where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, dish.id)));
         await bump(tx, cart.id, lines.length > 1 ? cart.restaurantId : null);

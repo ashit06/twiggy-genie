@@ -3,7 +3,7 @@ import { loadDataset } from '@twiggy/db';
 import { FakeGuardrailService } from '@twiggy/fakes';
 import { catalogDataFromDataset } from './data';
 import { buildIndex, diversePick, lookupNames, vocabularyFor } from './search';
-import { baseDishName, editDistance, parseQuery, singular } from './text';
+import { MAX_QUERY_CHARS, MAX_QUERY_WORDS, baseDishName, editDistance, fuzzyFood, parseQuery, singular } from './text';
 
 const data = catalogDataFromDataset(loadDataset());
 const index = buildIndex(data.restaurants, data.dishes);
@@ -84,6 +84,80 @@ describe('parseQuery', () => {
     expect(parse('biryani for 2').name).toBeNull();
     expect(parse('masala dosa').name).toBeNull();
     expect(parse('spicy dosa').name).toBeNull();
+  });
+});
+
+describe('requests that look like names (tester findings)', () => {
+  it.each([
+    ['paneer with spice level 2', { terms: ['paneer'], minSpice: 2, maxSpice: 2 }],
+    ['spice level 3 or less', { terms: [], maxSpice: 3 }],
+    ['spice level 4 or more', { terms: [], minSpice: 4 }],
+    ['spice level 4 under 300', { terms: [], minSpice: 4, maxSpice: 4, maxPrice: 300 }],
+    ['dosa, spice 5', { terms: ['dosa'], minSpice: 5, maxSpice: 5 }],
+    ['spice under 3', { terms: [], maxSpice: 3 }],
+    ['dosa between 200 and 300', { terms: ['dosa'], maxPrice: 300 }],
+    ['royal biryani 2', { terms: ['biryani'] }],
+    ['tiffin 2', { terms: [] }],
+  ])('"%s" is a food request, not a restaurant name', (q, want) => {
+    const p = parse(q);
+    expect(p.name).toBeNull();
+    expect(p).toMatchObject(want);
+  });
+
+  it('still reads real names and name typos before a number', () => {
+    expect(parse('junction 7').name).toMatchObject({ stem: ['junction'], number: 7 });
+    expect(parse('spise house 64').name).toMatchObject({ stem: ['spise', 'house'], number: 64 });
+    expect(parse('spice house 64 between 200 and 300')).toMatchObject({ name: { number: 64 }, maxPrice: 300 });
+  });
+});
+
+describe('Hinglish (docs/06-TEST-PLAN.md section 6)', () => {
+  it('"thoda teekha veg kuch 300 ke andar bhej do, peanut bilkul nahi": peanut is negated and the price kept', () => {
+    expect(parse('thoda teekha veg kuch 300 ke andar bhej do, peanut bilkul nahi')).toMatchObject({
+      terms: [],
+      extraAllergens: ['peanut'],
+      vegOnly: true,
+      maxPrice: 300,
+      minSpice: 2,
+      maxSpice: 3,
+    });
+  });
+
+  it('"jain khana chahiye, gluten free, halka wala": "halka" is not corrected to "hakka"', () => {
+    expect(parse('jain khana chahiye, gluten free, halka wala')).toMatchObject({ terms: [], jainOnly: true, extraAllergens: ['gluten'] });
+  });
+
+  it('reads trailing and leading Hindi negations', () => {
+    expect(parse('ye wala mat bhejo, kuch kam mirchi wala dikhao')).toMatchObject({ terms: [], maxSpice: 1 });
+    const notSpicy = parse('spicy nahi chahiye');
+    expect(notSpicy.maxSpice).toBe(1);
+    expect(notSpicy.minSpice).toBeUndefined();
+    expect(parse('paneer, chicken nahi')).toMatchObject({ terms: ['paneer'], excludeTerms: ['chicken'] });
+    expect(parse('paneer bina pyaz')).toMatchObject({ terms: ['paneer'], excludeTerms: ['pyaz'] });
+    expect(parse('rice, peanut ke bina')).toMatchObject({ terms: ['rice'], extraAllergens: ['peanut'] });
+    expect(parse('300 se kam').maxPrice).toBe(300);
+  });
+
+  it('does not guess dishes for short words, and "fries" is not "fry"', () => {
+    expect(fuzzyFood('halka', vocab.food)).toBeNull();
+    expect(parse('chiken').terms).toEqual(['chicken']);
+    expect(parse('fries')).toMatchObject({ terms: [], unknown: ['fries'] });
+  });
+});
+
+describe('query length', () => {
+  it('reads at most MAX_QUERY_WORDS words and MAX_QUERY_CHARS characters', () => {
+    const long = `${Array.from({ length: MAX_QUERY_WORDS }, () => 'please').join(' ')} biryani`;
+    expect(parse(long)).toMatchObject({ truncated: true, terms: [] });
+    expect(parse(`paneer ${'x'.repeat(MAX_QUERY_CHARS)}`)).toMatchObject({ truncated: true, terms: ['paneer'], unknown: [] });
+    expect(parse('paneer biryani').truncated).toBe(false);
+  });
+
+  it('parses a 450 KB query quickly', () => {
+    const big = Array.from({ length: 50_000 }, (_, i) => `qw${i.toString(36)}rtzu`).join(' ');
+    const t = performance.now();
+    parse(big);
+    expect(performance.now() - t).toBeLessThan(200);
   });
 });
 

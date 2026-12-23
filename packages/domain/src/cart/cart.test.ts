@@ -87,13 +87,17 @@ describe('add, set, remove', () => {
     expect(removed.cart.restaurant?.id).toBe('R001');
     const empty = unwrap(await set(u, { dish_id: 'D0002', quantity: 0 }));
     expect(empty.cart).toMatchObject({ restaurant: null, items: [], total: 0, eta: null, version: 6 });
+    // update_cart is idempotent: repeating a remove (a client retry) succeeds and changes nothing.
+    const again = unwrap(await set(u, { dish_id: 'D0002', quantity: 0 }));
+    expect(again.cart).toEqual(empty.cart);
     const [row] = await h.db.select().from(carts).where(eq(carts.userId, u));
     expect(row!.restaurantId).toBeNull();
   });
 
-  it('update_cart on a dish not in the cart adds it (with guards), and 0 on a missing line is DISH_NOT_FOUND', async () => {
+  it('update_cart on a dish not in the cart adds it (with guards), and 0 on a missing line is a no-op', async () => {
     const u = await user('veg');
-    expect(code(await set(u, { dish_id: 'D0001', quantity: 0 }))).toBe('DISH_NOT_FOUND');
+    const none = unwrap(await set(u, { dish_id: 'D0001', quantity: 0 }));
+    expect(none.cart).toMatchObject({ items: [], total: 0, version: 0 });
     expect(code(await set(u, { dish_id: 'D0002', quantity: 2 }))).toBe('DIET_CONFLICT');
     const r = unwrap(await set(u, { dish_id: 'D0001', quantity: 2 }));
     expect(r.cart.items[0]!.quantity).toBe(2);
@@ -259,7 +263,7 @@ describe('isolation', () => {
     const b = await user('nonveg');
     unwrap(await add(a, { dish_id: 'D0001', quantity: 3 }));
     expect((await view(b)).items).toEqual([]);
-    expect(code(await set(b, { dish_id: 'D0001', quantity: 0 }))).toBe('DISH_NOT_FOUND');
+    expect(unwrap(await set(b, { dish_id: 'D0001', quantity: 0 })).cart.items).toEqual([]);
     expect((await view(a)).items[0]!.quantity).toBe(3);
   });
 

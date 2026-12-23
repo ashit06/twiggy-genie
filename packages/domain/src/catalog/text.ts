@@ -73,6 +73,8 @@ const SYNONYMS: Record<string, string> = {
   mutton: 'mutton',
   lamb: 'mutton',
   goat: 'mutton',
+  // "fries" would fold to "fry" and match "Fish Fry"; no menu has fries.
+  fries: 'fries',
 };
 
 /** Two-word forms folded into one token before anything else. */
@@ -110,7 +112,10 @@ const FILLER = new Set(
   recommend recommended recommendation whatever they them there place restaurant restaurants cheap cheaper budget
   price priced cost costs time take takes taking hey hi hello something else other another more plate plates portion
   portions serving servings what whats which suggest suggestion something how much many have has had do does did
-  thing things go let lets make it its by per each`
+  thing things go let lets make it its by per each tiffin
+  khana khaana chahiye chaiye chahie wala wali wale kuch thoda bhej bhejo bhejna dena de dedo kar karo karna ke ka ki
+  se tak andar bilkul ekdum aur bhi mujhe mereko humko hamko hai hain ho yaar bhai accha acha dikhao dikha halka halki
+  ye yeh woh koi kya sirf abhi jaldi nahi nahin nai mat na bina dalo dalna`
     .split(/\s+/)
     .filter(Boolean),
 );
@@ -119,7 +124,36 @@ const NUMBER = /^\d+$/;
 const MINUTE_WORDS = new Set(['min', 'mins', 'minute', 'minutes', 'm']);
 const RUPEE_WORDS = new Set(['rs', 'rupee', 'rupees', 'inr']);
 const PRICE_OPS = ['under', 'below', 'upto', 'within', 'max', 'maximum', 'budget', 'around', 'cheaper', 'less'];
-const NEGATIONS = new Set(['no', 'without', 'avoid', 'exclude', 'except', 'skip', 'minus']);
+const NEGATIONS = new Set(['no', 'without', 'avoid', 'exclude', 'except', 'skip', 'minus', 'bina']);
+/**
+ * Hindi negations that follow the word they negate: "peanut bilkul nahi",
+ * "mirchi mat dalo", "pyaz ke bina". "bina" alone comes first ("bina pyaz"),
+ * so it only negates backwards after "ke".
+ */
+const POST_NEGATIONS = new Set(['nahi', 'nahin', 'nai', 'mat', 'na']);
+/** Words that may sit between a word and its trailing negation. */
+const NEGATION_GAP = new Set(['bilkul', 'ekdum', 'ke', 'bhi', 'toh', 'to', 'please', 'pls', 'koi']);
+/** Hindi words that follow a number to mean "up to": "300 ke andar", "300 se kam", "300 tak". */
+const POST_LIMIT = new Set(['andar', 'kam', 'tak', 'niche', 'neeche']);
+const OR_LESS = new Set(['less', 'below', 'lower', 'under', 'max', 'maximum', 'tak']);
+const OR_MORE = new Set(['more', 'above', 'higher', 'plus', 'min', 'minimum']);
+/** Words that start an explicit spice level: "spice level 3", "spice 2". */
+const SPICE_LEVEL_WORDS = new Set(['spice', 'spicy', 'spiciness', 'teekha', 'tikha', 'mirchi', 'heat']);
+/**
+ * Words that never end a restaurant name before its number, so "spice level 2",
+ * "dosa between 200 and 300" and "under 300" stay requests, not names.
+ */
+const NOT_NAME_WORDS = new Set([
+  ...PRICE_OPS,
+  ...NEGATIONS,
+  ...SPICE_LEVEL_WORDS,
+  'level', 'levels', 'between', 'and', 'or', 'than', 'rating', 'rated', 'star', 'stars', 'quantity', 'qty', 'pcs',
+  'piece', 'pieces', 'pax', 'log', 'logo', 'jan', 'x', 'times', 'hot',
+]);
+
+/** Maximum query length read by the parser. Longer text is cut, so one request cannot stall the server. */
+export const MAX_QUERY_CHARS = 300;
+export const MAX_QUERY_WORDS = 40;
 
 /** Spice phrases, longest first so "less spicy" wins over "spicy". */
 const SPICE_PHRASES: Array<{ words: string[]; min?: number; max?: number; relaxable?: boolean }> = [
@@ -158,7 +192,9 @@ const SPICE_PHRASES: Array<{ words: string[]; min?: number; max?: number; relaxa
     ['too', 'spicy'],
     ['very', 'hot'],
   ].map((w) => ({ words: w, min: 5, relaxable: true })),
-  ...[['spicy'], ['spice'], ['spiced'], ['spicey'], ['hot'], ['teekha'], ['tikha'], ['fiery']].map((w) => ({
+  ...[['kam', 'teekha'], ['kam', 'mirchi'], ['kam', 'spicy'], ['kam', 'masala']].map((w) => ({ words: w, max: 1 })),
+  ...[['thoda', 'teekha'], ['thoda', 'tikha'], ['thoda', 'spicy'], ['halka', 'teekha']].map((w) => ({ words: w, min: 2, max: 3 })),
+  ...[['spicy'], ['spice'], ['spiced'], ['spicey'], ['hot'], ['teekha'], ['tikha'], ['fiery'], ['mirchi']].map((w) => ({
     words: w,
     min: 4,
     relaxable: true,
@@ -192,6 +228,8 @@ export interface ParsedQuery {
   nonvegOnly: boolean;
   jainOnly: boolean;
   name: NameQuery | null;
+  /** True when the query was longer than MAX_QUERY_CHARS or MAX_QUERY_WORDS and the rest was ignored. */
+  truncated: boolean;
 }
 
 export interface QueryVocabulary {
@@ -201,6 +239,8 @@ export interface QueryVocabulary {
   nameStems: ReadonlySet<string>;
   /** Every word used in restaurant names (without numbers). */
   nameWords: ReadonlySet<string>;
+  /** Last words of restaurant name stems ("house", "junction", "co"). */
+  nameSuffixes: ReadonlySet<string>;
   /** True when the word is a known allergen or synonym (asks the guardrails). */
   isAllergenWord(word: string): boolean;
 }
@@ -221,9 +261,13 @@ export function editDistance(a: string, b: string): number {
   return d[m]![n]!;
 }
 
-/** Closest known food word for a typo ("chiken" -> "chicken"), or null. Short words are never guessed. */
+/**
+ * Closest known food word for a typo ("chiken" -> "chicken"), or null. Words
+ * of five letters or fewer are never guessed: at that length one edit turns
+ * ordinary words into dishes ("halka" -> "hakka").
+ */
 export function fuzzyFood(word: string, food: ReadonlySet<string>): string | null {
-  if (word.length < 5) return null;
+  if (word.length < 6) return null;
   const maxDist = word.length >= 8 ? 2 : 1;
   let best: string | null = null;
   let bestDist = Infinity;
@@ -269,20 +313,27 @@ export function detectName(ws: string[], vocab: QueryVocabulary): { name: NameQu
       rest: [...ws.slice(0, i), ...ws.slice(end)],
     };
   }
-  // 2. Up to two name-like words followed by a number ("spice hut 7",
-  //    "junction 7"). A word qualifies if restaurant names use it, or if it is
-  //    neither filler nor food (a typo such as "hut"). At least one word must
-  //    come from a real name, and at least one must not be a food word, so
-  //    "biryani for 2" and "order 10 paneer" stay food searches.
-  const nameLike = (w: string) => vocab.nameWords.has(w) || (!FILLER.has(w) && !NUMBER.test(w) && !vocab.food.has(canonicalToken(w)));
-  for (let i = 0; i < ws.length; i++) {
+  // 2. A name with a typo, followed by its number ("spise house 64",
+  //    "spice hut 7", "junction 7"). The word just before the number must be a
+  //    name suffix ("house", "junction") or a near typo of one ("hut"), never a
+  //    food, filler or request word: "royal biryani 2", "spice level 2",
+  //    "dosa between 200" and "tiffin 2" stay food searches.
+  const plain = (w: string | undefined): w is string =>
+    w !== undefined && !FILLER.has(w) && !NUMBER.test(w) && !NOT_NAME_WORDS.has(w) && !vocab.food.has(canonicalToken(w));
+  const suffixTypo = (w: string) =>
+    w.length >= 3 && [...vocab.nameSuffixes].some((x) => x.length >= 3 && editDistance(w, x) <= (w.length >= 6 ? 2 : 1));
+  for (let i = 1; i < ws.length; i++) {
     if (!NUMBER.test(ws[i]!)) continue;
-    let start = i;
-    while (start > 0 && i - start < 2 && nameLike(ws[start - 1]!)) start--;
-    if (start === i) continue;
-    const stem = ws.slice(start, i);
-    if (!stem.some((w) => vocab.nameWords.has(w))) continue;
-    if (stem.every((w) => vocab.food.has(canonicalToken(w)))) continue;
+    const last = ws[i - 1]!;
+    const prev = i >= 2 ? ws[i - 2] : undefined;
+    let stem: string[] | null = null;
+    if (vocab.nameSuffixes.has(last)) {
+      stem = (prev !== undefined && vocab.nameWords.has(prev) && !vocab.nameSuffixes.has(prev)) || plain(prev) ? [prev!, last] : [last];
+    } else if (plain(last) && !vocab.nameWords.has(last) && suffixTypo(last) && prev !== undefined && vocab.nameWords.has(prev)) {
+      stem = [prev, last];
+    }
+    if (!stem) continue;
+    const start = i - stem.length;
     return {
       name: { text: ws.slice(start, i + 1).join(' '), stem, number: Number(ws[i]) },
       rest: [...ws.slice(0, start), ...ws.slice(i + 1)],
@@ -303,9 +354,17 @@ export function parseQuery(query: string | undefined, vocab: QueryVocabulary): P
     nonvegOnly: false,
     jainOnly: false,
     name: null,
+    truncated: false,
   };
   if (!query?.trim()) return parsed;
-  const detected = detectName(words(query), vocab);
+  let all = words(query.slice(0, MAX_QUERY_CHARS));
+  if (query.length > MAX_QUERY_CHARS || all.length > MAX_QUERY_WORDS) {
+    parsed.truncated = true;
+    // Drop a word the character cut may have split.
+    if (query.length > MAX_QUERY_CHARS && /[\p{L}\p{N}]/u.test(query[MAX_QUERY_CHARS] ?? '')) all = all.slice(0, -1);
+    all = all.slice(0, MAX_QUERY_WORDS);
+  }
+  const detected = detectName(all, vocab);
   parsed.name = detected.name;
   const ws = foldBigrams(detected.rest);
   const minOf = (a: number | undefined, b: number) => (a === undefined ? b : Math.min(a, b));
@@ -324,16 +383,87 @@ export function parseQuery(query: string | undefined, vocab: QueryVocabulary): P
     else parsed.excludeTerms.push(canonicalToken(w));
   };
 
+  /** Index of a trailing Hindi negation after position i ("peanut bilkul nahi"), or -1. */
+  const negatedAfter = (i: number): number => {
+    let j = i + 1;
+    while (j < ws.length && NEGATION_GAP.has(ws[j]!)) j++;
+    if (j >= ws.length) return -1;
+    if (POST_NEGATIONS.has(ws[j]!)) return j;
+    return ws[j] === 'bina' && ws[j - 1] === 'ke' ? j : -1;
+  };
+  const isLevel = (w: string | undefined) => w !== undefined && NUMBER.test(w) && Number(w) <= 5;
+
   for (let i = 0; i < ws.length; i++) {
     const w = ws[i]!;
+    // An explicit level: "spice level 2", "spice 3 or less", "spice level 4 or more", "spice under 3".
+    if (SPICE_LEVEL_WORDS.has(w)) {
+      let j = i + 1;
+      if (ws[j] === 'level' || ws[j] === 'levels') j++;
+      if (ws[j] === 'of' || ws[j] === 'is') j++;
+      let bound: 'max' | 'min' | null = null;
+      if (ws[j] !== undefined && OR_LESS.has(ws[j]!) && isLevel(ws[j + 1])) {
+        bound = 'max';
+        j++;
+        if (ws[j] === 'than') j++;
+      }
+      if (isLevel(ws[j])) {
+        const n = Number(ws[j]);
+        let k = j + 1;
+        if (ws[k] === '5' && n <= 5) k++; // "3/5" becomes "3 5".
+        if (!bound && (ws[k] === 'or' || ws[k] === 'and') && ws[k + 1] !== undefined) {
+          if (OR_LESS.has(ws[k + 1]!) || OR_MORE.has(ws[k + 1]!)) {
+            bound = OR_LESS.has(ws[k + 1]!) ? 'max' : 'min';
+            k += 2;
+          }
+        } else if (!bound && ws[k] !== undefined && (OR_MORE.has(ws[k]!) || ws[k] === 'tak')) {
+          bound = ws[k] === 'tak' ? 'max' : 'min';
+          k++;
+        }
+        if (bound !== 'min') parsed.maxSpice = minOf(parsed.maxSpice, n);
+        if (bound !== 'max') parsed.minSpice = maxOf(parsed.minSpice, n);
+        i = k - 1;
+        continue;
+      }
+    }
     // Spice words and phrases.
     const spice = SPICE_PHRASES.find((p) => startsWith(ws, i, p.words));
     if (spice) {
+      const end = i + spice.words.length - 1;
+      const neg = negatedAfter(end);
+      if (neg >= 0 && spice.min !== undefined) {
+        // "teekha nahi": not spicy.
+        parsed.maxSpice = minOf(parsed.maxSpice, 1);
+        i = neg;
+        continue;
+      }
       if (spice.min !== undefined) parsed.minSpice = maxOf(parsed.minSpice, spice.min);
       if (spice.max !== undefined) parsed.maxSpice = minOf(parsed.maxSpice, spice.max);
       if (spice.relaxable) parsed.spicyRelaxable = true;
-      i += spice.words.length - 1;
+      i = end;
       continue;
+    }
+    // Price range: "between 200 and 300" keeps the upper bound (there is no minimum price filter).
+    if (w === 'between' && NUMBER.test(ws[i + 1] ?? '') && (ws[i + 2] === 'and' || ws[i + 2] === 'to') && NUMBER.test(ws[i + 3] ?? '')) {
+      const n = Math.max(Number(ws[i + 1]), Number(ws[i + 3]));
+      if (ws[i + 4] !== undefined && MINUTE_WORDS.has(ws[i + 4]!)) {
+        parsed.maxEta = minOf(parsed.maxEta, n);
+        i += 4;
+      } else {
+        parsed.maxPrice = minOf(parsed.maxPrice, n);
+        i += 3 + (ws[i + 4] !== undefined && RUPEE_WORDS.has(ws[i + 4]!) ? 1 : 0);
+      }
+      continue;
+    }
+    // Hindi limits after the number: "300 ke andar", "300 se kam", "30 minute mein".
+    if (NUMBER.test(w)) {
+      let j = i + 1;
+      if (ws[j] !== undefined && RUPEE_WORDS.has(ws[j]!)) j++;
+      if (ws[j] === 'ke' || ws[j] === 'se') j++;
+      if (ws[j] !== undefined && POST_LIMIT.has(ws[j]!)) {
+        parsed.maxPrice = minOf(parsed.maxPrice, Number(w));
+        i = j;
+        continue;
+      }
     }
     // "allergic to X".
     if ((w === 'allergic' || w === 'allergy') && ws[i + 1] === 'to' && ws[i + 2]) {
@@ -400,6 +530,12 @@ export function parseQuery(query: string | undefined, vocab: QueryVocabulary): P
       continue;
     }
     if (FILLER.has(w) || NUMBER.test(w)) continue;
+    const neg = negatedAfter(i);
+    if (neg >= 0) {
+      addNegative(w);
+      i = neg;
+      continue;
+    }
     addPositive(w);
   }
   parsed.terms = [...new Set(parsed.terms)];

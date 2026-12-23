@@ -17,7 +17,19 @@ import {
   type Warning,
 } from '@twiggy/contracts';
 import { travelMinutes } from './geo';
-import { baseDishName, canonicalToken, editDistance, parseQuery, tokenSet, words, type NameQuery, type ParsedQuery, type QueryVocabulary } from './text';
+import {
+  MAX_QUERY_CHARS,
+  MAX_QUERY_WORDS,
+  baseDishName,
+  canonicalToken,
+  editDistance,
+  parseQuery,
+  tokenSet,
+  words,
+  type NameQuery,
+  type ParsedQuery,
+  type QueryVocabulary,
+} from './text';
 
 // Search (LLD 5). Food is matched on dish name and cuisine, never on the
 // restaurant name; restaurant names are looked up separately into
@@ -575,16 +587,56 @@ function hints(ctx: SearchContext, c: Constraints, res: RunResult): string[] {
       out.push(`Safe ${cu} dishes that fit: ${names.join(', ')} (search with cuisine "${cu}").`);
     }
   }
+  // Nothing close is safe here ("chinese food" with a soy allergy, "dessert" where no
+  // restaurant makes one): name other cuisines in the city with safe dishes that fit
+  // the same filters and diet. Labelled as other cuisines, never as the dish asked for.
+  if (!out.length && !c.scope && (c.terms.length || c.cuisine)) {
+    const what = c.terms.length ? quote(c.terms.join(' ')) : c.cuisine!;
+    const other = (x: Constraints) => {
+      const byCuisine = new Map<string, Scored[]>();
+      for (const s of allMatched(run(ctx, { ...x, terms: [], cuisine: null }))) {
+        const cu = s.entry.restaurant.cuisine;
+        if (cu !== c.cuisine) byCuisine.set(cu, [...(byCuisine.get(cu) ?? []), s]);
+      }
+      return [...byCuisine.entries()]
+        .map(([cu, list]) => ({ cu, list: list.sort(dishOrder.relevance), restaurants: new Set(list.map((s) => s.entry.restaurant.id)).size }))
+        .sort((a, b) => b.restaurants - a.restaurants || b.list[0]!.score - a.list[0]!.score || a.cu.localeCompare(b.cu))
+        .slice(0, 3)
+        .map(({ cu, list }) => `${cu} (e.g. ${[...new Set(list.map((s) => s.entry.base))].slice(0, 2).join(', ')})`);
+    };
+    const fit = other(c);
+    if (fit.length) {
+      out.push(`Other cuisines in ${c.city} with safe dishes that fit: ${fit.join('; ')}. These are not ${what}; offer them as an alternative.`);
+    } else {
+      // Nothing fits the price, time or spice filters either: name what is safe without them (diet and allergens still apply).
+      const loose = other({ ...c, maxPrice: undefined, maxEta: undefined, minSpice: undefined, maxSpice: undefined, minRating: undefined });
+      if (loose.length) {
+        out.push(
+          `No other cuisine in ${c.city} has a safe dish that fits ${describeFilters(c)}. Without those filters: ${loose.join('; ')}. These are not ${what}.`,
+        );
+      }
+    }
+  }
   return out;
 }
 
 /* ---------------------------------- entry --------------------------------- */
+
+/** Warning for a query cut at MAX_QUERY_CHARS / MAX_QUERY_WORDS (only the start was read). */
+export function truncatedWarning(query: string): Warning {
+  return warning('CONSTRAINT_RELAXED', `The query is long, so only its first ${MAX_QUERY_WORDS} words (${MAX_QUERY_CHARS} characters at most) were read.`, {
+    field: 'query',
+    from: query.length,
+    to: MAX_QUERY_CHARS,
+  });
+}
 
 export function vocabularyFor(index: CatalogIndex, guards: GuardrailService): QueryVocabulary {
   return {
     food: index.foodVocabulary,
     nameStems: new Set(index.stems.keys()),
     nameWords: index.nameWords,
+    nameSuffixes: new Set([...index.stems.keys()].map((k) => k.split(' ').at(-1)!)),
     isAllergenWord: (w) => guards.normaliseAllergens([w.replace(/_/g, ' ')]).allergens.length > 0,
   };
 }
@@ -603,6 +655,7 @@ export function runSearch(
   const warnings: Warning[] = [];
   const allergenNote = guards.normaliseAllergens([...profile.custom_allergens, ...extraAllergens]).warnings;
   warnings.push(...allergenNote.filter((w) => w.code === 'ALLERGEN_NOT_VERIFIABLE'));
+  if (parsed.truncated) warnings.push(truncatedWarning(input.query ?? ''));
 
   const empty = (reason: string, extra: Partial<SearchRestaurantsOutput> = {}): SearchRestaurantsOutput => ({
     restaurants: [],
@@ -622,6 +675,7 @@ export function runSearch(
     });
   }
 
+  const isOpen = (m: NameMatch) => index.restaurants.get(m.id)?.is_open ?? false;
   // Restaurant-name lookups are kept apart from food matching.
   let scope: Set<string> | null = null;
   const nameMatches = parsed.name ? lookupNames(index, parsed.name, city) : [];
@@ -633,10 +687,13 @@ export function runSearch(
       const reason = exactElsewhere.length
         ? `${exactElsewhere.map((m) => `${m.name} is in ${m.city}`).join('; ')}, outside your delivery area (${city}).`
         : `No restaurant is called ${quote(titleCase(parsed.name.text))}.${near.length ? ` Closest names: ${near.map((m) => `${m.name} (${m.id}, ${m.city})`).join(', ')}. These are different restaurants; ask before using one.` : ''}`;
-      const nearHere = near.filter((m) => m.city === city);
+      // The closest name in the user's city; a closed one is named as closed so it is not offered as orderable.
+      const first = near.find((m) => m.city === city);
       return empty(reason, {
         name_matches: nameMatches,
-        relaxation_hints: nearHere.length ? [`Closest name in ${city}: ${nearHere[0]!.name} (${nearHere[0]!.id}). Confirm with the user first.`] : [],
+        relaxation_hints: first
+          ? [`Closest name in ${city}: ${first.name} (${first.id})${isOpen(first) ? '' : ', closed right now'}. Confirm with the user first.`]
+          : [],
       });
     }
     scope = new Set(exactHere.map((m) => m.id));
