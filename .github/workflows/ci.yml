@@ -1,0 +1,206 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+  FORCE_COLOR: '1'
+  # The Postgres 16 service container that test-pg, traps and docker start.
+  PG_URL: postgres://twiggy:twiggy@localhost:5432/twiggy
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+
+  test:
+    name: test (unit and PGlite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  test-pg:
+    name: test (real Postgres 16, locking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: twiggy
+          POSTGRES_PASSWORD: twiggy
+          POSTGRES_DB: twiggy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U twiggy -d twiggy"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      # Each test file creates and drops its own database on this server.
+      TEST_DATABASE_URL: postgres://twiggy:twiggy@localhost:5432/twiggy
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:pg
+
+  traps:
+    name: trap suite (MCP, server on Postgres 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: twiggy
+          POSTGRES_PASSWORD: twiggy
+          POSTGRES_DB: twiggy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U twiggy -d twiggy"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://twiggy:twiggy@localhost:5432/twiggy
+      PORT: '3000'
+      HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # The same release steps a deploy runs, twice to prove they are idempotent.
+      - name: Migrate and seed (twice)
+        run: |
+          npm run db:migrate && npm run db:seed
+          npm run db:migrate && npm run db:seed
+      - run: npm run build
+      - name: Start server
+        run: |
+          node apps/server/dist/main.js > server.log 2>&1 &
+          echo $! > server.pid
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/readyz; then echo; exit 0; fi
+            sleep 1
+          done
+          echo "::error::server did not become ready"; cat server.log; exit 1
+      - run: npm run test:traps -- --url http://127.0.0.1:3000
+      - name: Stop server
+        if: always()
+        run: |
+          if [ -f server.pid ]; then kill "$(cat server.pid)" || true; fi
+          cat server.log || true
+
+  e2e:
+    name: browser tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Install Chromium
+        if: hashFiles('apps/web/playwright.config.*') != ''
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright
+        if: hashFiles('apps/web/playwright.config.*') != ''
+        run: npx playwright test --config apps/web
+      - name: No Playwright config yet
+        if: hashFiles('apps/web/playwright.config.*') == ''
+        run: echo "::warning::apps/web/playwright.config.* not found; browser tests did not run."
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          if-no-files-found: ignore
+          retention-days: 7
+
+  docker:
+    name: container (build, release, smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: twiggy
+          POSTGRES_PASSWORD: twiggy
+          POSTGRES_DB: twiggy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U twiggy -d twiggy"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t twiggy-genie:ci .
+      # Exactly the deploy's pre-deploy command (render.yaml), run twice.
+      - name: Release (migrate and seed, twice)
+        run: |
+          for i in 1 2; do
+            docker run --rm --network host -e DATABASE_URL="$PG_URL" twiggy-genie:ci \
+              sh -c 'node /app/apps/server/dist/release/migrate.js && node /app/apps/server/dist/release/seed.js'
+          done
+      - name: Start container
+        run: |
+          docker run -d --name twiggy --network host -e DATABASE_URL="$PG_URL" -e PORT=3000 twiggy-genie:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/readyz; then echo; exit 0; fi
+            sleep 1
+          done
+          echo "::error::container did not become ready"; docker logs twiggy; exit 1
+      - name: Smoke
+        run: |
+          curl -fsS http://127.0.0.1:3000/healthz
+          echo
+          curl -fsS -o /dev/null -w 'GET / -> %{http_code} %{content_type}\n' http://127.0.0.1:3000/
+          test "$(docker exec twiggy id -un)" = node
+      - name: Stop container
+        if: always()
+        run: |
+          docker logs twiggy || true
+          docker rm -f twiggy || true
