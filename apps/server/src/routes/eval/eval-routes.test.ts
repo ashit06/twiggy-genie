@@ -140,6 +140,11 @@ describe('POST /api/eval/token (LLD 4.1)', () => {
     expect(tokens.size).toBe(50);
   });
 
+  it('sustains at least 300 tokens a minute from one IP after the burst', () => {
+    expect(RATE_LIMITS.evalToken.capacity).toBeGreaterThanOrEqual(300);
+    expect(RATE_LIMITS.evalToken.refillPerSecond * 60).toBeGreaterThanOrEqual(300);
+  });
+
   it('is rate limited per IP beyond the burst, with 429 and Retry-After', async () => {
     const ip = '198.51.100.99';
     // Spend the bucket with invalid bodies: they are counted but create nobody.

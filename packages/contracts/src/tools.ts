@@ -27,10 +27,6 @@ const NonNegative = z.number().min(0);
 
 export const SearchRestaurantsInputSchema = z.object({
   query: z.string().optional().describe('Dish or cuisine words, e.g. "chicken biryani". Matches dish names and cuisine.'),
-  restaurant_name: z
-    .string()
-    .optional()
-    .describe('A restaurant the user named, e.g. "Dosa House 41". Limits the search to it; the result says whether it exists and, if it has no safe match, lists other restaurants as alternatives.'),
   cuisine: z.string().optional().describe('Cuisine name, e.g. "Chinese", "South Indian". Case-insensitive.'),
   veg_only: z.boolean().optional().describe('Only veg dishes. Can only tighten the profile diet.'),
   max_price: NonNegative.optional().describe('Maximum price per dish in rupees.'),
@@ -45,6 +41,10 @@ export const SearchRestaurantsInputSchema = z.object({
   include_closed: z.boolean().default(false).describe('Also list closed restaurants (they cannot take orders).'),
   sort: z.enum(['relevance', 'rating', 'eta', 'price']).optional(),
   limit: z.number().int().min(1).max(MAX_SEARCH_LIMIT).default(DEFAULT_SEARCH_LIMIT),
+  restaurant_name: z
+    .string()
+    .optional()
+    .describe('A restaurant the user named, e.g. "Dosa House 41". Limits the search to it; the result says whether it exists and, if it has no safe match, lists other restaurants as alternatives.'),
 });
 
 export const GetMenuInputSchema = z.object({

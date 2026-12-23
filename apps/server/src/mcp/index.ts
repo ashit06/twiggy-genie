@@ -26,6 +26,103 @@ export interface McpAppDeps {
   services: McpServices;
   ids: IdGenerator;
   logger?: ToolLogger;
+  /** The server's own public URL; its host is trusted for browser requests (DNS rebinding check). */
+  publicBaseUrl?: string;
+}
+
+/* ------------------------------ DNS rebinding ------------------------------ */
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+function hostnameOf(hostHeader: string): string {
+  const h = hostHeader.trim().toLowerCase();
+  if (h.startsWith('[')) return h.slice(0, h.indexOf(']') + 1);
+  return h.split(':')[0]!;
+}
+
+const isLoopback = (hostname: string) => LOOPBACK_HOSTS.has(hostname) || /^127(\.\d{1,3}){3}$/.test(hostname) || hostname.endsWith('.localhost');
+
+/**
+ * MCP transport security (DNS rebinding). A browser always sends Origin on a
+ * POST. In a rebinding attack the page's origin and the Host header both name
+ * the attacker's domain, which now resolves to this server. So:
+ *
+ * - No Origin: not a browser (hosted assistants, CLI and SDK clients). Allowed.
+ * - Origin on loopback (MCP Inspector in the browser, local tools), or the
+ *   server's own public origin: allowed.
+ * - Any other Origin: allowed only when the Host header is this server's own
+ *   public host or loopback, i.e. a real cross-origin call to our real name
+ *   (a browser-based client on another site). A foreign Host with a foreign
+ *   Origin is the rebinding shape and gets 403.
+ *
+ * Refusing every foreign Origin outright would break browser-based clients
+ * hosted on other sites, and the bearer token already keeps such a page from
+ * acting for a user it has no token for; the Host check closes the rebinding
+ * path without that cost.
+ */
+export function originAllowed(origin: string | undefined, host: string | undefined, publicBaseUrl: string | undefined): boolean {
+  if (!origin) return true;
+  let originUrl: URL;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    return false; // "null" or garbage from a browser: refuse
+  }
+  const own = (() => {
+    try {
+      return publicBaseUrl ? new URL(publicBaseUrl) : null;
+    } catch {
+      return null;
+    }
+  })();
+  const originHost = originUrl.hostname.toLowerCase();
+  if (isLoopback(originHost) || isLoopback(`[${originHost}]`)) return true;
+  if (own && originUrl.origin === own.origin) return true;
+  if (!host) return false;
+  const hostName = hostnameOf(host);
+  return isLoopback(hostName) || (own !== null && hostName === own.hostname.toLowerCase());
+}
+
+function forbiddenOrigin(): Response {
+  return Response.json(
+    errorBody(
+      domainError('UNAUTHORIZED', 'This Origin may not call /mcp on this host (DNS rebinding protection).', {
+        next_step: 'Call the server by its own public URL, or from a client without a browser Origin.',
+      }),
+    ),
+    { status: 403, headers: { 'Cache-Control': 'no-store' } },
+  );
+}
+
+/**
+ * Treat `"arguments": null` in tools/call as no arguments ({}), as LLD 5
+ * "lenient input" promises, instead of letting the SDK refuse the whole
+ * request with a JSON-RPC protocol error (attack finding 8).
+ */
+export async function withNullArgumentsFixed(req: Request): Promise<Request> {
+  if (req.method !== 'POST' || !(req.headers.get('content-type') ?? '').includes('json')) return req;
+  const text = await req.text();
+  let changed = false;
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+    const fix = (m: unknown) => {
+      if (m && typeof m === 'object' && (m as { method?: unknown }).method === 'tools/call') {
+        const params = (m as { params?: Record<string, unknown> }).params;
+        if (params && typeof params === 'object' && 'arguments' in params && params.arguments === null) {
+          params.arguments = {};
+          changed = true;
+        }
+      }
+    };
+    if (Array.isArray(body)) body.forEach(fix);
+    else fix(body);
+  } catch {
+    changed = false;
+  }
+  const headers = new Headers(req.headers);
+  if (changed) headers.delete('content-length');
+  return new Request(req.url, { method: req.method, headers, body: changed ? JSON.stringify(body) : text });
 }
 
 /** Bearer token from the Authorization header; null when absent or another scheme. */
@@ -62,6 +159,14 @@ export function createMcpApp(deps: McpAppDeps) {
 
   const app = new Hono<AppEnv>();
 
+  // DNS rebinding check, before CORS answers a preflight.
+  app.use('*', async (c, next) => {
+    // The Node adapter builds the request URL from the Host header, so the URL's host is the Host the browser sent.
+    const host = c.req.header('host') ?? new URL(c.req.url).host;
+    if (!originAllowed(c.req.header('origin'), host, deps.publicBaseUrl)) return forbiddenOrigin();
+    await next();
+  });
+
   // Browser-based clients (e.g. MCP Inspector in direct mode) send a
   // preflight. Credentials are never involved: auth is a bearer header only.
   app.use(
@@ -80,7 +185,7 @@ export function createMcpApp(deps: McpAppDeps) {
     const auth = await deps.services.auth.authenticate(token, MCP_TOKEN_KINDS);
     if (!auth.ok) return unauthorized(true);
 
-    const res = await handler.fetch(c.req.raw, { authInfo: toAuthInfo(token, auth.value) });
+    const res = await handler.fetch(await withNullArgumentsFixed(c.req.raw), { authInfo: toAuthInfo(token, auth.value) });
     if (res.status === 405) {
       const headers = new Headers(res.headers);
       headers.set('Allow', ALLOWED_METHODS);
@@ -97,5 +202,5 @@ export function createMcpApp(deps: McpAppDeps) {
 }
 
 export function mcpRoutes(container: Container) {
-  return createMcpApp({ services: container, ids: container.ids });
+  return createMcpApp({ services: container, ids: container.ids, publicBaseUrl: container.config.publicBaseUrl });
 }

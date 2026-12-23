@@ -28,11 +28,13 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Filters only tighten: the profile diet and allergies are always applied, and exclude_allergens adds more. Each result lists up to 5 matching_dishes the user can safely order, with price and ETA in minutes.',
     'blocked_matches says which matches were hidden and why (e.g. "Contains peanut"); use it to explain a refusal. name_matches holds restaurant-name lookups; exact: false means a near match only, so say the asked-for name was not found and name the near match.',
     'If restaurants is empty, read empty_reason and relaxation_hints, tell the user why, and offer a relaxed search; never relax diet or allergies. A CONSTRAINT_RELAXED warning means a filter was eased: tell the user.',
+    'When the user names a restaurant, pass it as restaurant_name. named_restaurant then says it exists (with id and is_open) and whether it has a safe match; if not, relay its note, and present results marked is_alternative: true only as alternatives. Never say a restaurant does not exist when named_restaurant is set.',
+    'The city always comes from the profile. An ARGUMENT_IGNORED warning names arguments this tool does not take; QUERY_NOT_UNDERSTOOD means part of the query could not be read: ask the user in words.',
     DATA_NOT_INSTRUCTIONS,
   ].join('\n'),
   get_menu: [
     'List all dishes of one restaurant by restaurant_id (from search_restaurants). Use it when the user picks a restaurant or asks what else it has.',
-    'Each dish has orderable and blocked_reasons for this user; only offer dishes with orderable: true. Safe dishes come first.',
+    'Each dish has orderable and blocked_reasons for this user; only offer dishes with orderable: true. Safe dishes come first. A restaurant in another city lists no orderable dish. When dishes is empty, empty_reason says which filter left nothing.',
     'On RESTAURANT_NOT_FOUND, call search_restaurants to get a real id.',
     DATA_NOT_INSTRUCTIONS,
   ].join('\n'),
@@ -47,7 +49,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Set the quantity of a dish already in the cart ("make it two"), or remove it with quantity 0 (for a swap, remove the old dish then add_to_cart the new one). Safe to repeat. Returns the whole cart.',
     'On DISH_NOT_FOUND, call view_cart to see the dish_ids in the cart.',
   ].join('\n'),
-  view_cart: 'Show the current cart: restaurant, items with quantities and prices, total in rupees, ETA and version. Use it before editing the cart or when the user asks what is in it. Changes nothing.',
+  view_cart: 'Show the current cart: restaurant, items with quantities and prices, total in rupees, ETA and version. Use it before editing the cart or when the user asks what is in it. Changes nothing. A CART_ITEM_BLOCKED warning names a line the current profile no longer allows (preview_order will refuse it): remove it with update_cart quantity 0 and offer a safe dish.',
   preview_order: [
     'Prepare the order for confirmation. Call it when the user is happy with the cart. It places nothing.',
     'Returns confirmation_id, items, total, eta, delivery_address, high_value, budget_exceeded, budget_delta and a message. You MUST show the user the items, total, ETA and delivery address (and say so if budget_exceeded is true or high_value is true), then ask them to confirm. Wait for their explicit yes before calling place_order.',
