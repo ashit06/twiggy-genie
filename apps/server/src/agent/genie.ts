@@ -133,6 +133,25 @@ export async function yieldToIo(rounds = 4): Promise<void> {
   for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
+/**
+ * Yield until no new chat request has been numbered for a few event-loop
+ * turns (at least `min` turns, at most `max`), so a burst of requests that is
+ * already at the server is fully read. Costs well under a millisecond when
+ * nothing is arriving.
+ */
+async function settleArrivals(current: () => number, min = 4, max = 64): Promise<void> {
+  let seen = current();
+  let quiet = 0;
+  for (let i = 0; i < max && (i < min || quiet < 3); i++) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (current() === seen) quiet++;
+    else {
+      seen = current();
+      quiet = 0;
+    }
+  }
+}
+
 const t = (lang: 'en' | 'hinglish', en: string, hi: string) => (lang === 'hinglish' ? hi : en);
 
 function asStringArray(v: unknown): string[] {
@@ -276,6 +295,10 @@ class Turn {
       return await run;
     } finally {
       this.inflight.delete(run);
+      // One event-loop turn after every tool call, so requests that reach the
+      // server during a long turn are read and numbered at once (PGlite never
+      // yields on its own).
+      await yieldToIo(1);
     }
   }
 
@@ -578,7 +601,7 @@ export class Genie {
       // through microtasks, so a whole turn can run without Node reading a
       // single new request; a double click's second request then looked as
       // if it came after the card (attack finding 3).
-      await yieldToIo();
+      await settleArrivals(() => this.arrivals);
       this.secondCardAt.set(turn.conversation.id, this.arrivals);
       if (preview) turn.emit({ type: 'preview', stage: 'second', preview });
       const total = preview?.total;
