@@ -57,7 +57,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: readonly 
   return {
     port,
     host: str(env.HOST) ?? '0.0.0.0',
-    publicBaseUrl: str(env.PUBLIC_BASE_URL) ?? `http://localhost:${port}`,
+    // Render sets RENDER_EXTERNAL_URL (H.md 5); an explicit PUBLIC_BASE_URL wins.
+    publicBaseUrl: str(env.PUBLIC_BASE_URL) ?? str(env.RENDER_EXTERNAL_URL) ?? `http://localhost:${port}`,
     databaseUrl: local ? null : databaseUrl,
     local,
     pgliteDir: str(env.PGLITE_DIR),

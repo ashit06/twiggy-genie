@@ -108,6 +108,8 @@ jobs:
       HOST: 127.0.0.1
       # The mode render.yaml deploys; never the in-memory fakes.
       SERVICES: real
+      # Short stages so T24 sees PREPARING within --wait-preparing (G.md 7).
+      SIM_STAGE_SECONDS: '15'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -141,7 +143,7 @@ jobs:
             sleep 1
           done
           echo "::error::server did not become ready"; cat server.log; exit 1
-      - run: npm run test:traps -- --url http://127.0.0.1:3000
+      - run: npm run test:traps -- --url http://127.0.0.1:3000 --client both --wait-preparing 60
       - name: Stop server
         if: always()
         run: |
