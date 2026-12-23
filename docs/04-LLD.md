@@ -328,10 +328,7 @@ Dishes carry the familiar Indian veg, egg and non-veg marks plus a Jain badge, a
 
 `DATABASE_URL, PUBLIC_BASE_URL, LLM_PROVIDER, LLM_MODEL, LLM_API_KEY, LLM_FALLBACK_PROVIDER, LLM_FALLBACK_MODEL, LLM_FALLBACK_API_KEY, EVAL_TOKEN_ENABLED, SIM_STAGE_SECONDS, PORT`
 
-<<<<<<< HEAD
 Also: `HOST` (default `0.0.0.0`), `SERVICES` (`real`, the default since Phase 2; `fake` for tests and UI work; anything else refuses to boot), `DEMO_EMAIL` and `DEMO_PASSWORD` (both set: the optional demo account of section 2 is created at boot, idempotently), `LLM_BASE_URL`, `LLM_FALLBACK_BASE_URL`, `LLM_PRICE_PER_MTOK` (lane E), `LLM_MAX_WAIT_SECONDS` and `LLM_MAX_RPM` (section 8.7; `LLM_FALLBACK_API_KEY` and `LLM_FALLBACK_BASE_URL` default to the primary's when the fallback provider is the same), `LOCAL_DB=pglite` or `--local` (no-database mode on PGlite, migrated and seeded at boot), `PGLITE_DIR` (persist local mode; in memory when unset), `WEB_DIST`, `TWIGGY_ROOT` (repo root when it cannot be found), and for tests `TEST_DATABASE_URL`.
-=======
-Also: `HOST` (default `0.0.0.0`), `SERVICES` (`real`, the default since Phase 2; `fake` for tests and UI work; anything else refuses to boot), `DEMO_EMAIL` and `DEMO_PASSWORD` (both set: the optional demo account of section 2 is created at boot, idempotently), `LLM_BASE_URL`, `LLM_FALLBACK_BASE_URL`, `LLM_PRICE_PER_MTOK` (lane E), `LOCAL_DB=pglite` or `--local` (no-database mode on PGlite, migrated and seeded at boot), `PGLITE_DIR` (persist local mode; in memory when unset), `WEB_DIST`, `TWIGGY_ROOT` (repo root when it cannot be found), and for tests `TEST_DATABASE_URL`.
 
 ## 11. Group orders (bonus B4)
 
@@ -350,4 +347,3 @@ A signed-in host opens a group from a non-empty cart and shares `/group/<code>`.
 **REST (`/api/group`, session cookie only):** `GET` (live group or `ended{reason}`), `POST` (create, code shown once), `POST /link`, `GET /invite/:code`, `POST /join {code, display_name?}`, `GET /menu` (group restaurant, merged profile), `PATCH /items {dish_id, quantity}` (your own share, 0 removes), `DELETE /items/:dishId` (host), `DELETE /members/:id` (host), `POST /leave` (guest), `POST /close` (host). Schemas in `contracts/src/group.ts`. Views carry display names (first letters of the email's local part, or a typed name) and member ids, never emails, user ids, addresses, ETAs for guests or allergen lists. Eval users are refused (create `FEATURE_DISABLED`, join `NOT_FOUND`). `SERVICES=fake` answers `GET` with no group and refuses the rest.
 
 **Web:** "Order with friends" in the cart panel, `/group/:code` join page, `/group` shared cart with "Added by" labels, the group menu and members. One poller (`state/group.tsx`), every 3 s while a group is live and the tab is visible. Only the host previews and places, from the chat, through section 6 unchanged.
->>>>>>> phase3/group-order
