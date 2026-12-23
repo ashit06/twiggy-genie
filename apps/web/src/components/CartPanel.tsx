@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { rupees } from '../lib/format';
 import { DietMark, JainBadge, Spice } from './DietMark';
+import { GroupControls, GroupLineNotes, useGroupLines } from './GroupControls';
 import { AlertIcon, ClockIcon, MinusIcon, PlusIcon } from './Icons';
 
 export function CartContents({
@@ -24,6 +25,7 @@ export function CartContents({
 }) {
   const [pending, setPending] = useState<string | null>(null);
   const [lineError, setLineError] = useState<string | null>(null);
+  const groupLines = useGroupLines();
 
   const setQty = async (dishId: string, quantity: number) => {
     setPending(dishId);
@@ -77,6 +79,7 @@ export function CartContents({
           <strong>Nothing here yet.</strong>
         </p>
         <p className="muted small">Tell Genie what you are craving. Dishes it adds show up here.</p>
+        <GroupControls hasItems={false} />
       </div>
     );
   }
@@ -116,6 +119,7 @@ export function CartContents({
                 <Spice level={i.spice_level} />
                 <span className="muted small num">{rupees(i.unit_price)} each</span>
               </span>
+              {groupLines ? <GroupLineNotes line={groupLines.get(i.dish_id)} /> : null}
             </div>
             <div className="stepper" role="group" aria-label={`Quantity of ${i.name}`}>
               <button
@@ -169,6 +173,7 @@ export function CartContents({
         Review order with Genie
       </button>
       <p className="muted small cart-foot">Nothing is ordered until you confirm a preview.</p>
+      <GroupControls hasItems />
     </div>
   );
 }

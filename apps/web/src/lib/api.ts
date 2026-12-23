@@ -4,6 +4,10 @@ import {
   ChatStreamEventSchema,
   CreateTokenResponseSchema,
   ErrorBodySchema,
+  GroupInviteResponseSchema,
+  GroupLinkResponseSchema,
+  GroupResponseSchema,
+  MenuResponseSchema,
   OrderDetailResponseSchema,
   OrdersListResponseSchema,
   PatchCartItemsResponseSchema,
@@ -23,6 +27,10 @@ import {
   type ProfileUpdate,
   type TokenListResponse,
   type CartMutationOutput,
+  type GetMenuOutput,
+  type GroupInviteResponse,
+  type GroupLinkResponse,
+  type GroupResponse,
 } from '@twiggy/contracts';
 import type { Parser } from './schema';
 import { NdjsonSplitter, readText, SseParser } from './streams';
@@ -130,6 +138,23 @@ export const api = {
   chat: (body: ChatRequest, signal?: AbortSignal) => chatStream('/api/chat', body, signal),
   confirm: (body: ChatConfirmRequest, signal?: AbortSignal) => chatStream('/api/chat/confirm', body, signal),
   watchOrder,
+  // B4 group orders (LLD 11).
+  getGroup: (): Promise<GroupResponse> => json('GET', '/api/group', GroupResponseSchema),
+  createGroup: (): Promise<GroupLinkResponse> => json('POST', '/api/group', GroupLinkResponseSchema, {}),
+  newGroupLink: (): Promise<GroupLinkResponse> => json('POST', '/api/group/link', GroupLinkResponseSchema, {}),
+  groupInvite: (code: string): Promise<GroupInviteResponse> =>
+    json('GET', `/api/group/invite/${encodeURIComponent(code)}`, GroupInviteResponseSchema),
+  joinGroup: (code: string, displayName?: string): Promise<GroupResponse> =>
+    json('POST', '/api/group/join', GroupResponseSchema, displayName ? { code, display_name: displayName } : { code }),
+  groupMenu: (): Promise<GetMenuOutput> => json('GET', '/api/group/menu', MenuResponseSchema),
+  setGroupShare: (dishId: string, quantity: number): Promise<GroupResponse> =>
+    json('PATCH', '/api/group/items', GroupResponseSchema, { dish_id: dishId, quantity }),
+  removeGroupLine: (dishId: string): Promise<GroupResponse> =>
+    json('DELETE', `/api/group/items/${encodeURIComponent(dishId)}`, GroupResponseSchema),
+  removeGroupMember: (memberId: string): Promise<GroupResponse> =>
+    json('DELETE', `/api/group/members/${encodeURIComponent(memberId)}`, GroupResponseSchema),
+  leaveGroup: (): Promise<GroupResponse> => json('POST', '/api/group/leave', GroupResponseSchema, {}),
+  closeGroup: (): Promise<GroupResponse> => json('POST', '/api/group/close', GroupResponseSchema, {}),
 };
 
 /**

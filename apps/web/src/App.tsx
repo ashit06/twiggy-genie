@@ -6,6 +6,7 @@ import { AuthPage } from './pages/AuthPage';
 import { ChatPage } from './pages/ChatPage';
 import { AuthProvider, useAuth } from './state/auth';
 import { ChatProvider } from './state/chat';
+import { GroupProvider } from './state/group';
 import { ToastProvider } from './state/toast';
 import { DIET_LABEL } from './lib/format';
 
@@ -14,6 +15,8 @@ const ConnectPage = lazy(() => import('./pages/ConnectPage').then((m) => ({ defa
 const OrdersPage = lazy(() => import('./pages/OrdersPage').then((m) => ({ default: m.OrdersPage })));
 const OrderDetailPage = lazy(() => import('./pages/OrdersPage').then((m) => ({ default: m.OrderDetailPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const GroupPage = lazy(() => import('./pages/GroupPage').then((m) => ({ default: m.GroupPage })));
+const GroupJoinPage = lazy(() => import('./pages/GroupPage').then((m) => ({ default: m.GroupJoinPage })));
 
 function PageFallback() {
   return (
@@ -77,7 +80,9 @@ function Root() {
   }
   return (
     <ChatProvider userId={state.profile.user_id}>
-      <Shell />
+      <GroupProvider>
+        <Shell />
+      </GroupProvider>
     </ChatProvider>
   );
 }
@@ -121,6 +126,8 @@ function Shell() {
           <Route path="/orders/:id" element={<OrderDetailPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/connect" element={<ConnectPage />} />
+          <Route path="/group" element={<GroupPage />} />
+          <Route path="/group/:code" element={<GroupJoinPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>
