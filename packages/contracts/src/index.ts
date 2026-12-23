@@ -8,3 +8,4 @@ export * from './stream';
 export * from './services';
 export * from './runtime';
 export * from './descriptions';
+export * from './group';

@@ -10,7 +10,8 @@ export interface Clock {
 export const systemClock: Clock = { now: () => new Date() };
 
 /** Short prefixes keep ids readable in logs: usr_, tok_, crt_, ord_, evt_, cnv_, msg_. */
-export type IdPrefix = 'usr' | 'tok' | 'crt' | 'ord' | 'evt' | 'cnv' | 'msg' | 'call';
+/** `grp` and `gmb` are B4 group orders and group members. */
+export type IdPrefix = 'usr' | 'tok' | 'crt' | 'ord' | 'evt' | 'cnv' | 'msg' | 'call' | 'grp' | 'gmb';
 
 export interface IdGenerator {
   /** Opaque unique id with a readable prefix, e.g. "ord_3f2a...". */

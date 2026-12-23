@@ -7,6 +7,7 @@ import { assertDishAllowed, blockedReasons, checkDeliveryArea, isDietAllowed } f
 // behind the contract interface for the container.
 
 export { cleanWord, nameMentions, normaliseAllergens, normaliseCity, normaliseDiet, notVerifiable } from './normalise';
+export { isGroupProfile, mergeGroupProfile, strictestDiet } from './group';
 export { ALLERGEN_LABEL, assertDishAllowed, blockedReasons, checkDeliveryArea, isDietAllowed } from './rules';
 
 export function createGuardrailService(): GuardrailService {

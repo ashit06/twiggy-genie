@@ -61,6 +61,21 @@ export type OrderProfileSource = Pick<ProfileService, 'get'>;
 export type OrderCatalog = Pick<CatalogService, 'getRestaurant' | 'getDish' | 'eta'>;
 export type OrderGuardrails = Pick<GuardrailService, 'assertDishAllowed' | 'checkDeliveryArea'>;
 
+/**
+ * B4 group orders. When the user hosts an open group, `read` returns the
+ * merged profile (every member's allergens, strictest diet) with a stamp of
+ * what it was built from; `lock` locks those rows inside the transaction and
+ * returns the stamp as stored now. Outside a group both stamps are null and
+ * preview and place behave exactly as without these hooks.
+ */
+export interface OrderGroupHooks {
+  read(userId: string): Promise<Result<{ profile: Profile; stamp: string | null }>>;
+  /** Lock the group row (`share` for preview, `update` for place) and the members' profiles; the current stamp, or null. */
+  lock(tx: Transaction, userId: string, mode: 'share' | 'update'): Promise<string | null>;
+  /** The order committed: end the group. Called inside the place transaction, after `lock(tx, userId, 'update')`. */
+  placed(tx: Transaction, userId: string, orderId: string, now: Date): Promise<void>;
+}
+
 export interface OrderServiceDeps {
   db: Database;
   clock: Clock;
@@ -73,6 +88,8 @@ export interface OrderServiceDeps {
   stageSeconds?: StageSeconds;
   /** How often place re-reads a profile that changed under it. Default 3. */
   profileAttempts?: number;
+  /** B4 group orders. Absent: no user is ever in a group. */
+  group?: OrderGroupHooks;
 }
 
 /** A cart that passed every check, ready to preview or to order. */
@@ -88,6 +105,8 @@ interface CheckedCart {
 type PlaceOutcome =
   | { kind: 'done'; result: Result<PlaceOrderOutput>; events: OrderStatusEvent[] }
   | { kind: 'profile-changed' };
+
+type PreviewOutcome = { kind: 'done'; result: Result<PreviewOrderOutput> } | { kind: 'profile-changed' };
 
 /** Postgres SQLSTATE for a deadlock the server broke by aborting this transaction. */
 const DEADLOCK_DETECTED = '40P01';
@@ -125,59 +144,77 @@ export class PostgresOrderService implements OrderService {
 
   /* -------------------------------- preview ------------------------------- */
 
-  async preview(userId: string): Promise<Result<PreviewOrderOutput>> {
+  /** The profile the guards run on, and its group stamp (null outside a group). */
+  private async readProfile(userId: string): Promise<Result<{ profile: Profile; stamp: string | null }>> {
+    if (this.deps.group) return this.deps.group.read(userId);
     const profile = await this.deps.profiles.get(userId);
-    if (!profile.ok) return profile;
-    const p = profile.value;
+    return profile.ok ? ok({ profile: profile.value, stamp: null }) : profile;
+  }
 
-    return this.deps.db.transaction(async (tx) => {
-      const live = await readCartLocked(tx, userId, 'share');
-      const checked = this.checkCart(live, p);
-      if (!checked.ok) return checked;
-      const c = checked.value;
-
-      const now = this.deps.clock.now();
-      const highValue = c.total > HIGH_VALUE_LIMIT;
-      const budgetExceeded = p.budget !== null && c.total > p.budget;
-      const budgetDelta = p.budget === null ? null : Math.max(0, c.total - p.budget);
-      const warnings = [...c.warnings];
-      if (budgetExceeded) {
-        warnings.push(
-          warning('BUDGET_EXCEEDED', `The total ₹${c.total} is ₹${budgetDelta} over your ₹${p.budget} budget.`, {
-            total: c.total,
-            budget: p.budget,
-            budget_delta: budgetDelta,
-          }),
-        );
-      }
-
-      const snapshot: Omit<PreviewOrderOutput, 'confirmation_id'> = {
-        expires_at: new Date(now.getTime() + CONFIRMATION_TTL_MIN * 60_000).toISOString(),
-        restaurant: { id: c.restaurant.id, name: c.restaurant.name },
-        items: c.items,
-        total: c.total,
-        eta: c.eta,
-        delivery_address: { ...p.address },
-        high_value: highValue,
-        budget_exceeded: budgetExceeded,
-        budget_delta: budgetDelta,
-        message: previewMessage(c, p, highValue, budgetExceeded, budgetDelta),
-        warnings,
-      };
-      const id = this.deps.ids.confirmationId();
-      await tx.insert(confirmations).values({
-        id,
-        userId,
-        cartHash: this.hash(userId, live, p),
-        snapshot,
-        total: c.total,
-        highValue,
-        budgetExceeded,
-        createdAt: now,
-        expiresAt: new Date(snapshot.expires_at),
-      });
-      return ok({ confirmation_id: id, ...snapshot });
+  async preview(userId: string): Promise<Result<PreviewOrderOutput>> {
+    for (let attempt = 0; attempt < this.profileAttempts; attempt++) {
+      const read = await this.readProfile(userId);
+      if (!read.ok) return read;
+      const outcome = await this.deps.db.transaction((tx) => this.previewInTransaction(tx, userId, read.value.profile, read.value.stamp));
+      if (outcome.kind === 'done') return outcome.result;
+    }
+    return err('CONFIRMATION_STALE', 'Your group kept changing while the preview was being made. Nothing was ordered.', {
+      next_step: PREVIEW_AGAIN,
     });
+  }
+
+  private async previewInTransaction(tx: Transaction, userId: string, p: Profile, readStamp: string | null): Promise<PreviewOutcome> {
+    // B4: the group (if any) must still be the one the profile was merged from.
+    // Locked before the cart, like every group writer.
+    const stamp = this.deps.group ? await this.deps.group.lock(tx, userId, 'share') : null;
+    if (stamp !== readStamp) return { kind: 'profile-changed' };
+    const live = await readCartLocked(tx, userId, 'share');
+    const checked = this.checkCart(live, p);
+    if (!checked.ok) return { kind: 'done', result: checked };
+    const c = checked.value;
+
+    const now = this.deps.clock.now();
+    const highValue = c.total > HIGH_VALUE_LIMIT;
+    const budgetExceeded = p.budget !== null && c.total > p.budget;
+    const budgetDelta = p.budget === null ? null : Math.max(0, c.total - p.budget);
+    const warnings = [...c.warnings];
+    if (budgetExceeded) {
+      warnings.push(
+        warning('BUDGET_EXCEEDED', `The total ₹${c.total} is ₹${budgetDelta} over your ₹${p.budget} budget.`, {
+          total: c.total,
+          budget: p.budget,
+          budget_delta: budgetDelta,
+        }),
+      );
+    }
+
+    const snapshot: Omit<PreviewOrderOutput, 'confirmation_id'> = {
+      expires_at: new Date(now.getTime() + CONFIRMATION_TTL_MIN * 60_000).toISOString(),
+      restaurant: { id: c.restaurant.id, name: c.restaurant.name },
+      items: c.items,
+      total: c.total,
+      eta: c.eta,
+      delivery_address: { ...p.address },
+      high_value: highValue,
+      budget_exceeded: budgetExceeded,
+      budget_delta: budgetDelta,
+      message: previewMessage(c, p, highValue, budgetExceeded, budgetDelta),
+      warnings,
+    };
+    const id = this.deps.ids.confirmationId();
+    await tx.insert(confirmations).values({
+      id,
+      userId,
+      cartHash: this.hash(userId, live, p),
+      snapshot,
+      total: c.total,
+      highValue,
+      budgetExceeded,
+      createdAt: now,
+      expiresAt: new Date(snapshot.expires_at),
+      groupStamp: stamp,
+    });
+    return { kind: 'done', result: ok({ confirmation_id: id, ...snapshot }) };
   }
 
   /* --------------------------------- place -------------------------------- */
@@ -194,12 +231,12 @@ export class PostgresOrderService implements OrderService {
 
     let deadlocked = false;
     for (let attempt = 0; attempt < this.profileAttempts; attempt++) {
-      const profile = await this.deps.profiles.get(userId);
-      if (!profile.ok) return profile;
+      const read = await this.readProfile(userId);
+      if (!read.ok) return read;
       let outcome: PlaceOutcome;
       try {
         outcome = await this.deps.db.transaction((tx) =>
-          this.placeInTransaction(tx, userId, confirmationId, confirmHighValue, profile.value),
+          this.placeInTransaction(tx, userId, confirmationId, confirmHighValue, read.value.profile, read.value.stamp),
         );
       } catch (error) {
         // A cart writer that locked cart_items before carts can form a lock
@@ -236,6 +273,7 @@ export class PostgresOrderService implements OrderService {
     confirmationId: string,
     confirmHighValue: boolean,
     profile: Profile,
+    readStamp: string | null,
   ): Promise<PlaceOutcome> {
     const done = (result: Result<PlaceOrderOutput>, events: OrderStatusEvent[] = []): PlaceOutcome => ({
       kind: 'done',
@@ -278,6 +316,21 @@ export class PostgresOrderService implements OrderService {
       .where(eq(profiles.userId, userId))
       .for('share');
     if (stored && stored.updatedAt.getTime() !== Date.parse(profile.updated_at)) return { kind: 'profile-changed' };
+
+    // B4: lock the group and its members' profiles until this order commits,
+    // so nobody can join, leave or change an allergy in between. A group that
+    // changed since the profile was read means re-reading it; one that changed
+    // since the preview makes the preview stale: the user agreed to a cart
+    // checked for other people.
+    const stamp = this.deps.group ? await this.deps.group.lock(tx, userId, 'update') : null;
+    if (stamp !== readStamp) return { kind: 'profile-changed' };
+    if ((cnf.groupStamp ?? null) !== stamp) {
+      return done(
+        err('CONFIRMATION_STALE', 'The group changed after the preview (someone joined, left or changed a dietary need). Nothing was ordered.', {
+          next_step: PREVIEW_AGAIN,
+        }),
+      );
+    }
 
     // 4. The live cart and address must hash to what was previewed. The cart
     // row is locked, so no cart change can slip in before this order commits.
@@ -338,6 +391,7 @@ export class PostgresOrderService implements OrderService {
     const events = await syncEvents(tx, row, now, this.deps.ids);
     await tx.update(confirmations).set({ usedAt: now, orderId }).where(eq(confirmations.id, cnf.id));
     await clearCart(tx, live, now);
+    if (stamp !== null) await this.deps.group!.placed(tx, userId, orderId, now);
 
     return done(ok({ order: toOrder(row, itemRows, c.restaurant.name, now) }), events);
   }

@@ -12,6 +12,7 @@ import {
   type VegType,
   type Warning,
 } from '@twiggy/contracts';
+import { isGroupProfile } from './group';
 import { nameMentions, normaliseAllergens, notVerifiable } from './normalise';
 
 // The safety rules (LLD 7). Pure functions of trusted catalogue data and the
@@ -77,9 +78,10 @@ function conflicts(dish: Dish, profile: Profile, extraAllergens: readonly string
   };
 }
 
-function dietReason(dish: Dish, diet: Diet): string {
-  if (diet === 'jain' && dish.veg_type === 'veg') return `Not Jain friendly (your diet is ${DIET_LABEL[diet]})`;
-  return `${VEG_TYPE_LABEL[dish.veg_type] ?? dish.veg_type} dish (your diet is ${DIET_LABEL[diet] ?? diet})`;
+function dietReason(dish: Dish, diet: Diet, group: boolean): string {
+  const whose = group ? "the group's strictest diet is" : 'your diet is';
+  if (diet === 'jain' && dish.veg_type === 'veg') return `Not Jain friendly (${whose} ${DIET_LABEL[diet]})`;
+  return `${VEG_TYPE_LABEL[dish.veg_type] ?? dish.veg_type} dish (${whose} ${DIET_LABEL[diet] ?? diet})`;
 }
 
 /**
@@ -94,7 +96,7 @@ export function blockedReasons(
 ): string[] {
   const reasons: string[] = [];
   if (dish.restaurant_id !== restaurant.id) reasons.push('Dish does not belong to this restaurant');
-  if (!isDietAllowed(profile.diet, dish)) reasons.push(dietReason(dish, profile.diet));
+  if (!isDietAllowed(profile.diet, dish)) reasons.push(dietReason(dish, profile.diet, isGroupProfile(profile)));
   const c = conflicts(dish, profile, extraAllergens);
   for (const a of c.allergens) reasons.push(`Contains ${ALLERGEN_LABEL[a]}`);
   for (const term of c.custom) reasons.push(`Name suggests ${term}`);
@@ -121,7 +123,8 @@ export function assertDishAllowed(
     });
   }
   if (!isDietAllowed(profile.diet, dish)) {
-    return err('DIET_CONFLICT', `${dish.name} is ${VEG_TYPE_LABEL[dish.veg_type] ?? dish.veg_type}${profile.diet === 'jain' && dish.veg_type === 'veg' ? ' but not Jain friendly' : ''}; the diet is ${DIET_LABEL[profile.diet] ?? profile.diet}.`, {
+    const whose = isGroupProfile(profile) ? "the group's strictest diet" : 'the diet';
+    return err('DIET_CONFLICT', `${dish.name} is ${VEG_TYPE_LABEL[dish.veg_type] ?? dish.veg_type}${profile.diet === 'jain' && dish.veg_type === 'veg' ? ' but not Jain friendly' : ''}; ${whose} is ${DIET_LABEL[profile.diet] ?? profile.diet}.`, {
       details: { dish_id: dish.id, veg_type: dish.veg_type, jain_friendly: dish.jain_friendly, diet: profile.diet },
       next_step: 'Pick a dish that fits the diet. Do not ask the user to change their diet.',
     });
@@ -129,7 +132,11 @@ export function assertDishAllowed(
   const c = conflicts(dish, profile, extraAllergens);
   if (c.allergens.length > 0 || c.custom.length > 0) {
     const named = [...c.allergens.map((a) => ALLERGEN_LABEL[a]), ...c.custom];
-    return err('ALLERGEN_CONFLICT', `${dish.name} contains ${named.join(', ')}, which the user must avoid.`, {
+    // In a group the message says that a member avoids it, never who.
+    const message = isGroupProfile(profile)
+      ? `${dish.name} contains ${named.join(', ')}; a group member is allergic to ${named.join(', ')}.`
+      : `${dish.name} contains ${named.join(', ')}, which the user must avoid.`;
+    return err('ALLERGEN_CONFLICT', message, {
       details: { dish_id: dish.id, allergens: c.allergens, custom_allergens: c.custom },
       next_step: 'Pick a dish without these allergens. Never suggest removing an allergen from the profile.',
     });

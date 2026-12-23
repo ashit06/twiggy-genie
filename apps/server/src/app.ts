@@ -14,6 +14,7 @@ import { evalRoutes } from './routes/eval';
 import { commerceRoutes } from './routes/commerce';
 import { ordersRoutes } from './routes/orders';
 import { chatRoutes } from './routes/chat';
+import { groupRoutes } from './routes/group';
 import { mcpRoutes } from './mcp';
 
 // Every route module is mounted here once, so lanes never edit this file.
@@ -29,6 +30,7 @@ export const ROUTE_MODULES = [
   { name: 'commerce', base: '/api', prefixes: ['/api/restaurants', '/api/cart'], factory: commerceRoutes },
   { name: 'orders', base: '/api', prefixes: ['/api/orders'], factory: ordersRoutes },
   { name: 'chat', base: '/api', prefixes: ['/api/chat'], factory: chatRoutes },
+  { name: 'group', base: '/api', prefixes: ['/api/group'], factory: groupRoutes },
   { name: 'mcp', base: '/mcp', prefixes: ['/mcp'], factory: mcpRoutes },
 ] as const;
 
