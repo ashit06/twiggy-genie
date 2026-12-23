@@ -171,6 +171,51 @@ describe('place_order on real Postgres', () => {
     ]);
   });
 
+  it('a cart writer that changes cart_items before locking carts gets STALE from place, not a deadlock error', async () => {
+    const u = await newUser();
+    await writeCart(main.db, fakes, u, [['D0001', 1]]);
+    const preview = await serviceOn(main.db).preview(u);
+    if (!preview.ok) throw new Error(preview.error.message);
+
+    // A badly ordered writer: it changes cart_items first and bumps carts later.
+    let itemsChanged!: () => void;
+    const changed = new Promise<void>((r) => (itemsChanged = r));
+    let goOn!: () => void;
+    const proceed = new Promise<void>((r) => (goOn = r));
+    const writer = conns[6]!.db.transaction(async (tx) => {
+      const [cart] = await tx.select().from(carts).where(eq(carts.userId, u));
+      await tx.update(cartItems).set({ quantity: 5 }).where(eq(cartItems.cartId, cart!.id));
+      itemsChanged();
+      await proceed;
+      await tx.update(carts).set({ version: cart!.version + 1 }).where(eq(carts.id, cart!.id));
+    });
+    await changed;
+    // place locks carts, reads the committed items (the hash matches), then waits on the item row lock.
+    const placing = serviceOn(conns[7]!.db).place(u, { confirmation_id: preview.value.confirmation_id, confirm_high_value: false });
+    expect(await stillPending(placing)).toBe('pending');
+    // Now the writer waits on the carts row that place holds: a lock cycle Postgres breaks by aborting place.
+    goOn();
+    await writer;
+    expect(code(await placing)).toBe('CONFIRMATION_STALE');
+    expect(await main.db.select().from(orders).where(eq(orders.userId, u))).toHaveLength(0);
+    const [cart] = await main.db.select().from(carts).where(eq(carts.userId, u));
+    expect((await main.db.select().from(cartItems).where(eq(cartItems.cartId, cart!.id))).map((i) => [i.dishId, i.quantity])).toEqual([
+      ['D0001', 5],
+    ]);
+    const [cnf] = await main.db.select().from(confirmations).where(eq(confirmations.id, preview.value.confirmation_id));
+    expect(cnf!.usedAt).toBeNull();
+  });
+
+  it('an id with a NUL byte is an unknown id, not a database error', async () => {
+    const u = await newUser();
+    const service = serviceOn(main.db);
+    for (const id of ['\u0000', 'cnf_\u0000', '\u0000cnf_']) {
+      expect(code(await service.place(u, { confirmation_id: id, confirm_high_value: false }))).toBe('CONFIRMATION_INVALID');
+    }
+    expect(code(await service.track(u, { order_id: 'ord_\u0000' }))).toBe('ORDER_NOT_FOUND');
+    expect(code(await service.cancel(u, { order_id: 'ord_\u0000' }))).toBe('ORDER_NOT_FOUND');
+  });
+
   it('place racing a cart add never loses the added dish and never orders it unseen', async () => {
     for (let round = 0; round < 8; round++) {
       const u = await newUser();

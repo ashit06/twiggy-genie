@@ -359,6 +359,82 @@ describe('place: guards run again with the current profile', () => {
 });
 
 
+describe('place: deadlocks and unstorable ids', () => {
+  /** h.db, except that the next `fail` transactions throw `error` before running. */
+  function flakyDb(error: unknown) {
+    const state = { fail: 0, calls: 0 };
+    const db = new Proxy(h.db, {
+      get(target, prop) {
+        if (prop === 'transaction') {
+          return (...args: Parameters<typeof target.transaction>) => {
+            state.calls++;
+            if (state.fail > 0) {
+              state.fail--;
+              return Promise.reject(error);
+            }
+            return target.transaction(...args);
+          };
+        }
+        const value = Reflect.get(target, prop, target) as unknown;
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    return { db, state };
+  }
+  // The query builder wraps the driver error; the SQLSTATE sits on `cause`.
+  const deadlock = Object.assign(new Error('Failed query: delete from "cart_items"'), {
+    cause: Object.assign(new Error('deadlock detected'), { code: '40P01' }),
+  });
+
+  it('retries place after Postgres breaks a deadlock by aborting it, and places once', async () => {
+    const { db, state } = flakyDb(deadlock);
+    const c = makeCtx(db, ids);
+    const u = await c.user({ diet: 'veg' });
+    await c.setCart(u, [['D0001', 1]]);
+    const preview = unwrap(await c.service.preview(u));
+    state.fail = 1;
+    state.calls = 0;
+    const r = await c.service.place(u, { confirmation_id: preview.confirmation_id, confirm_high_value: false });
+    expect(code(r)).toBe('OK');
+    expect(state.calls).toBe(2);
+    expect(await orderCount(u)).toBe(1);
+  });
+
+  it('gives up with CONFIRMATION_STALE, not a thrown error, when every attempt deadlocks', async () => {
+    const { db, state } = flakyDb(deadlock);
+    const c = makeCtx(db, ids, { profileAttempts: 3 });
+    const u = await c.user({ diet: 'veg' });
+    await c.setCart(u, [['D0001', 1]]);
+    const preview = unwrap(await c.service.preview(u));
+    state.fail = 99;
+    state.calls = 0;
+    const r = await c.service.place(u, { confirmation_id: preview.confirmation_id, confirm_high_value: false });
+    expect(code(r)).toBe('CONFIRMATION_STALE');
+    expect(state.calls).toBe(3);
+    expect(await orderCount(u)).toBe(0);
+    expect((await confirmationRow(preview.confirmation_id)).usedAt).toBeNull();
+  });
+
+  it('still throws any other database error from place', async () => {
+    const other = Object.assign(new Error('connection lost'), { code: '08006' });
+    const { db, state } = flakyDb(other);
+    const c = makeCtx(db, ids);
+    const u = await c.user({ diet: 'veg' });
+    await c.setCart(u, [['D0001', 1]]);
+    const preview = unwrap(await c.service.preview(u));
+    state.fail = 1;
+    await expect(c.service.place(u, { confirmation_id: preview.confirmation_id, confirm_high_value: false })).rejects.toBe(other);
+  });
+
+  it('treats ids with a NUL byte as unknown without querying', async () => {
+    const c = ctx();
+    const u = await c.user({ diet: 'veg' });
+    expect(code(await c.service.place(u, { confirmation_id: 'cnf_\u0000', confirm_high_value: false }))).toBe('CONFIRMATION_INVALID');
+    expect(code(await c.service.track(u, { order_id: 'ord_\u0000' }))).toBe('ORDER_NOT_FOUND');
+    expect(code(await c.service.cancel(u, { order_id: '\u0000' }))).toBe('ORDER_NOT_FOUND');
+  });
+});
+
 describe('place: high-value second confirmation', () => {
   it('challenges once even when the flag is sent up front, commits the challenge, then places (T14)', async () => {
     const c = ctx();

@@ -89,6 +89,25 @@ type PlaceOutcome =
   | { kind: 'done'; result: Result<PlaceOrderOutput>; events: OrderStatusEvent[] }
   | { kind: 'profile-changed' };
 
+/** Postgres SQLSTATE for a deadlock the server broke by aborting this transaction. */
+const DEADLOCK_DETECTED = '40P01';
+
+/** The SQLSTATE of a driver error, also when the query builder wraps it in `cause`. */
+function sqlState(error: unknown): string | undefined {
+  for (let e = error, depth = 0; e && typeof e === 'object' && depth < 5; depth++) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/**
+ * Postgres text cannot hold a NUL byte, so no stored id contains one, and a
+ * query that binds one fails with an encoding error. Such an id is unknown.
+ */
+const storableId = (id: string): boolean => !id.includes('\u0000');
+
 const PREVIEW_AGAIN = 'Call preview_order again and show the new preview to the user.';
 
 export function createOrderService(deps: OrderServiceDeps): OrderService {
@@ -170,22 +189,45 @@ export class PostgresOrderService implements OrderService {
         next_step: 'Call preview_order, show the preview to the user and ask them to confirm.',
       });
     }
+    if (!storableId(confirmationId)) return this.invalidConfirmation();
     const confirmHighValue = input.confirm_high_value === true;
 
+    let deadlocked = false;
     for (let attempt = 0; attempt < this.profileAttempts; attempt++) {
       const profile = await this.deps.profiles.get(userId);
       if (!profile.ok) return profile;
-      const outcome = await this.deps.db.transaction((tx) =>
-        this.placeInTransaction(tx, userId, confirmationId, confirmHighValue, profile.value),
-      );
+      let outcome: PlaceOutcome;
+      try {
+        outcome = await this.deps.db.transaction((tx) =>
+          this.placeInTransaction(tx, userId, confirmationId, confirmHighValue, profile.value),
+        );
+      } catch (error) {
+        // A cart writer that locked cart_items before carts can form a lock
+        // cycle with this transaction. Postgres then aborts one side; when it
+        // is this one, nothing was written, so try again. The writer has
+        // committed or rolled back by then, and the hash check decides.
+        if (sqlState(error) !== DEADLOCK_DETECTED) throw error;
+        deadlocked = true;
+        continue;
+      }
+      deadlocked = false;
       if (outcome.kind === 'profile-changed') continue;
       // Publish only after commit, so a listener never sees an order that rolled back.
       for (const event of outcome.events) this.deps.bus.publish(event);
       return outcome.result;
     }
-    return err('CONFIRMATION_STALE', 'Your profile kept changing while the order was being placed. Nothing was ordered.', {
-      next_step: PREVIEW_AGAIN,
-    });
+    return err(
+      'CONFIRMATION_STALE',
+      deadlocked
+        ? 'Your cart kept changing while the order was being placed. Nothing was ordered.'
+        : 'Your profile kept changing while the order was being placed. Nothing was ordered.',
+      { next_step: PREVIEW_AGAIN },
+    );
+  }
+
+  private invalidConfirmation() {
+    // Unknown id and another user's id look the same (LLD 5.1).
+    return err('CONFIRMATION_INVALID', 'That confirmation id is not valid for you.', { next_step: PREVIEW_AGAIN });
   }
 
   private async placeInTransaction(
@@ -207,12 +249,7 @@ export class PostgresOrderService implements OrderService {
       .from(confirmations)
       .where(and(eq(confirmations.id, confirmationId), eq(confirmations.userId, userId)))
       .for('update');
-    if (!cnf) {
-      // Unknown id and another user's id look the same (LLD 5.1).
-      return done(
-        err('CONFIRMATION_INVALID', 'That confirmation id is not valid for you.', { next_step: PREVIEW_AGAIN }),
-      );
-    }
+    if (!cnf) return done(this.invalidConfirmation());
     // 2. Already used.
     if (cnf.usedAt) {
       return done(
@@ -322,7 +359,7 @@ export class PostgresOrderService implements OrderService {
     const db = this.deps.db;
     let row: OrderRow | null;
     if (input.order_id !== undefined) {
-      row = await findOrder(db, userId, input.order_id);
+      row = storableId(input.order_id) ? await findOrder(db, userId, input.order_id) : null;
     } else {
       const [latest] = await db
         .select()
@@ -359,6 +396,7 @@ export class PostgresOrderService implements OrderService {
   /* -------------------------------- cancel -------------------------------- */
 
   async cancel(userId: string, input: CancelOrderInput): Promise<Result<CancelOrderOutput>> {
+    if (!storableId(input.order_id)) return err('ORDER_NOT_FOUND', `No order ${input.order_id}.`);
     const outcome = await this.deps.db.transaction(async (tx) => {
       const row = await findOrder(tx, userId, input.order_id, 'update');
       if (!row) return { result: err('ORDER_NOT_FOUND', `No order ${input.order_id}.`), events: [] };

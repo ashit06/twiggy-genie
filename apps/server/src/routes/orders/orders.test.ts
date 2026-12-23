@@ -172,6 +172,15 @@ describe('GET /api/orders and /api/orders/:id', () => {
     const list = OrdersListResponseSchema.parse(await (await app().request('/api/orders', { headers: b.headers })).json());
     expect(list.orders).toEqual([]);
   });
+
+  it('answers 404 ORDER_NOT_FOUND, not 500, for an id with a NUL byte', async () => {
+    const u = await sessionUser();
+    for (const path of ['/api/orders/%00', '/api/orders/ord_%00/events']) {
+      const res = await createApp(container).request(path, { headers: u.headers });
+      expect(res.status).toBe(404);
+      expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('ORDER_NOT_FOUND');
+    }
+  });
 });
 
 describe('GET /api/orders/:id/events (SSE)', () => {
