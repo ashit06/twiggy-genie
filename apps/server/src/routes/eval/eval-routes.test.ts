@@ -122,6 +122,16 @@ describe('POST /api/eval/token (LLD 4.1)', () => {
     expect(ErrorBodySchema.parse(await res.json()).error.code).toBe(code);
   });
 
+  it('an out-of-range budget is 400 VALIDATION_ERROR and a NUL in an allergen still blocks it, never 500', async () => {
+    for (const budget of [99999999999, 2147483648, '3000000000']) {
+      const res = await evalToken({ diet: 'veg', budget });
+      expect(res.status, String(budget)).toBe(400);
+      expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('VALIDATION_ERROR');
+    }
+    const { profile } = await tokenProfile(await evalToken({ diet: 'veg', allergens: ['pea\u0000nut'] }));
+    expect(profile).toMatchObject({ allergens: ['peanut'], custom_allergens: [] });
+  });
+
   it('a grader can create 50 tokens at once from one IP', async () => {
     const ip = '198.51.100.50';
     const results = await Promise.all(Array.from({ length: 50 }, () => evalToken({ diet: 'veg' }, { 'x-forwarded-for': ip })));

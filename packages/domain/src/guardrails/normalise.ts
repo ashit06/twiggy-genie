@@ -19,6 +19,9 @@ export function cleanWord(input: string): string {
   return input
     .normalize('NFKC')
     .toLowerCase()
+    // Control characters (NUL included) are never part of a word, and
+    // Postgres text cannot store NUL.
+    .replace(/\p{Cc}+/gu, ' ')
     .replace(/[_\-‐-―]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()

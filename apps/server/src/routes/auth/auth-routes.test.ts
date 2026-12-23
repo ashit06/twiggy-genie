@@ -298,6 +298,35 @@ describe('profile', () => {
     }
   });
 
+  it('a budget beyond the int4 column, or control characters, are 400 VALIDATION_ERROR, never 500', async () => {
+    const s = await signup();
+    const put = (body: unknown) =>
+      app.request('/api/profile', { method: 'PUT', headers: withCookie(s.cookie, { origin: ORIGIN }), body: JSON.stringify(body) });
+    for (const body of [{ budget: 2147483648 }, { budget: 99999999999 }, { budget: 10_000_001 }, { address_text: 'Flat 1\u0000B' }]) {
+      const res = await put(body);
+      expect([res.status, await errorCode(res)], JSON.stringify(body)).toEqual([400, 'VALIDATION_ERROR']);
+    }
+    // The largest accepted budget is stored as is.
+    const ok = await put({ budget: 10_000_000 });
+    expect(ProfileResponseSchema.parse(await ok.json()).profile.budget).toBe(10_000_000);
+    // A NUL inside an allergen is not part of the word: it still blocks peanut.
+    const nul = await put({ allergens: ['pea\u0000nut'] });
+    expect(nul.status).toBe(200);
+    expect(ProfileResponseSchema.parse(await nul.json()).profile).toMatchObject({ allergens: ['peanut'], custom_allergens: [] });
+  });
+
+  it('signup and login with an out-of-range budget or a NUL byte are 400 or 401, never 500', async () => {
+    const big = await post('/api/auth/signup', { email: email(), password: 'correct horse', diet: 'veg', budget: 3000000000 });
+    expect([big.status, await errorCode(big)]).toEqual([400, 'VALIDATION_ERROR']);
+    const addr = await post('/api/auth/signup', { email: email(), password: 'correct horse', diet: 'veg', address_text: 'a\u0000b' });
+    expect([addr.status, await errorCode(addr)]).toEqual([400, 'VALIDATION_ERROR']);
+    const login = await post('/api/auth/login', { email: 'a\u0000b@example.com', password: 'correct horse' });
+    expect([login.status, await errorCode(login)]).toEqual([401, 'INVALID_CREDENTIALS']);
+    const s = await signup();
+    const label = await post('/api/tokens', { label: 'Cla\u0000ude' }, withCookie(s.cookie));
+    expect([label.status, await errorCode(label)]).toEqual([400, 'VALIDATION_ERROR']);
+  });
+
   it("isolation: each cookie sees and changes only its own profile", async () => {
     const a = await signup({ diet: 'veg', allergens: ['peanut'] });
     const b = await signup({ diet: 'jain' });

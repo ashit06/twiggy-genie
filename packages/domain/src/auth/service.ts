@@ -20,7 +20,7 @@ import {
   type User,
 } from '@twiggy/contracts';
 import { profiles, tokens, users, type Database, type DbExecutor } from '@twiggy/db';
-import { resolveNewProfile, loadProfile, type ProfileFields } from '../profile/repo';
+import { hasControlChars, loadProfile, resolveNewProfile, type ProfileFields } from '../profile/repo';
 import { createPasswordHasher, type PasswordHasher, type ScryptParams } from './password';
 import { hashToken, looksLikeToken } from './tokens';
 
@@ -151,7 +151,9 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
   return {
     async signup(input: SignupRequest) {
       const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
-      if (!email || !email.includes('@')) return err('VALIDATION_ERROR', 'A valid email is required.', { details: { field: 'email' } });
+      if (!email || !email.includes('@') || hasControlChars(email)) {
+        return err('VALIDATION_ERROR', 'A valid email is required.', { details: { field: 'email' } });
+      }
       if (typeof input.password !== 'string' || input.password.length < MIN_PASSWORD || input.password.length > MAX_PASSWORD) {
         return err('VALIDATION_ERROR', `Password must be ${MIN_PASSWORD} to ${MAX_PASSWORD} characters.`, { details: { field: 'password' } });
       }
@@ -181,7 +183,9 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     async login(input: LoginRequest) {
       const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
       const password = typeof input.password === 'string' ? input.password : '';
-      const user = email ? await findByEmail(email) : null;
+      // An email with control characters cannot be stored, so it is unknown
+      // (and NUL would make Postgres reject the query).
+      const user = email && !hasControlChars(email) ? await findByEmail(email) : null;
       // Unknown email, eval user (no password) and over-long password all do
       // the same scrypt work as a real check and give the same error.
       if (!user || !user.passwordHash || password.length > MAX_PASSWORD) {
@@ -229,7 +233,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
 
     async createToken(userId: string, input: { label: string }) {
       const label = typeof input?.label === 'string' ? input.label.trim() : '';
-      if (!label || label.length > MAX_LABEL) {
+      if (!label || label.length > MAX_LABEL || hasControlChars(label)) {
         return err('VALIDATION_ERROR', `Label must be 1 to ${MAX_LABEL} characters.`, { details: { field: 'label' } });
       }
       return db.transaction(async (tx) => {

@@ -25,6 +25,27 @@ export type ProfileRow = typeof profiles.$inferSelect;
 
 export const MAX_ADDRESS_LENGTH = 300;
 
+/**
+ * Highest budget accepted, in rupees. The contract only says "above 0"; the
+ * column is a Postgres int4, so anything larger must be refused here as a
+ * VALIDATION_ERROR instead of failing inside the insert.
+ */
+export const MAX_BUDGET = 10_000_000;
+
+/** A whole number of rupees in 1..MAX_BUDGET. */
+export function isValidBudget(value: unknown): value is number {
+  return BudgetSchema.safeParse(value).success && (value as number) <= MAX_BUDGET;
+}
+
+/**
+ * Postgres text cannot hold NUL, and no real email, label or address has
+ * control characters. Free text is checked with this before it reaches a query.
+ */
+export function hasControlChars(value: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
+}
+
 export function cityCentreText(city: City): string {
   return `${city} city centre`;
 }
@@ -67,8 +88,12 @@ export interface ProfileFields {
   warnings: Warning[];
 }
 
+export function addressControlError() {
+  return err('VALIDATION_ERROR', 'address_text must not contain control characters.', { details: { field: 'address_text' } });
+}
+
 export function budgetError() {
-  return err('VALIDATION_ERROR', 'Budget must be a whole number of rupees above 0, or null for no budget.', {
+  return err('VALIDATION_ERROR', `Budget must be a whole number of rupees from 1 to ${MAX_BUDGET}, or null for no budget.`, {
     details: { field: 'budget' },
   });
 }
@@ -106,7 +131,7 @@ export function resolveNewProfile(input: {
     }
   }
   const budget = input.budget ?? null;
-  if (budget !== null && !BudgetSchema.safeParse(budget).success) return budgetError();
+  if (budget !== null && !isValidBudget(budget)) return budgetError();
   if (input.allergens != null && !Array.isArray(input.allergens)) {
     return err('VALIDATION_ERROR', 'allergens must be a list of strings.', { details: { field: 'allergens' } });
   }
@@ -116,6 +141,7 @@ export function resolveNewProfile(input: {
   if (addressText.length > MAX_ADDRESS_LENGTH) {
     return err('VALIDATION_ERROR', `address_text is longer than ${MAX_ADDRESS_LENGTH} characters.`, { details: { field: 'address_text' } });
   }
+  if (hasControlChars(addressText)) return addressControlError();
   const [lat, lng] = CITY_CENTRE[city];
   return ok({
     diet,

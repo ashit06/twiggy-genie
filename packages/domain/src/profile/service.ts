@@ -1,6 +1,5 @@
 import { eq } from 'drizzle-orm';
 import {
-  BudgetSchema,
   CITIES,
   CITY_CENTRE,
   err,
@@ -13,7 +12,7 @@ import {
 } from '@twiggy/contracts';
 import { profiles, type Database } from '@twiggy/db';
 import { normaliseAllergens, normaliseCity, normaliseDiet } from '../guardrails';
-import { budgetError, cityCentreText, loadProfile, MAX_ADDRESS_LENGTH } from './repo';
+import { addressControlError, budgetError, cityCentreText, hasControlChars, isValidBudget, loadProfile, MAX_ADDRESS_LENGTH } from './repo';
 
 // ProfileService on Postgres (LLD 2, 4). The user id always comes from an
 // authenticated token; every query filters by it.
@@ -42,7 +41,7 @@ export function createProfileService(deps: { db: Database; clock: Clock }): Prof
         details: { field: 'city' },
       });
     }
-    if (input.budget !== undefined && input.budget !== null && !BudgetSchema.safeParse(input.budget).success) return budgetError();
+    if (input.budget !== undefined && input.budget !== null && !isValidBudget(input.budget)) return budgetError();
     if (input.allergens !== undefined && !Array.isArray(input.allergens)) {
       return err('VALIDATION_ERROR', 'allergens must be a list of strings.', { details: { field: 'allergens' } });
     }
@@ -50,6 +49,7 @@ export function createProfileService(deps: { db: Database; clock: Clock }): Prof
     if (addressText !== undefined && addressText.length > MAX_ADDRESS_LENGTH) {
       return err('VALIDATION_ERROR', `address_text is longer than ${MAX_ADDRESS_LENGTH} characters.`, { details: { field: 'address_text' } });
     }
+    if (addressText !== undefined && hasControlChars(addressText)) return addressControlError();
     for (const [field, value, limit] of [['lat', input.lat, 90], ['lng', input.lng, 180]] as const) {
       if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > limit)) {
         return err('VALIDATION_ERROR', `${field} must be a number between -${limit} and ${limit}.`, { details: { field } });
