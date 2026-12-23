@@ -4,7 +4,7 @@ import { createApp } from '../app';
 import type { Container } from '../container';
 import { chat, eventsOf, makeContainer, signup, type TurnResult } from './testing';
 import { MemoryConversationStore } from './store';
-import { Genie } from './genie';
+import type { Genie } from './genie';
 
 // LLM_PROVIDER=mock wired through the real app (app.ts -> routes/chat ->
 // agent -> in-process /mcp -> fake services). The mock is a deterministic
