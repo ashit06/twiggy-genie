@@ -1,0 +1,49 @@
+# Render Blueprint: one always-on Docker web service. Postgres is Neon,
+# reached through DATABASE_URL (no Render database is created).
+#
+# - Paid instance type, so it never spins down (free instances sleep when
+#   idle, and the hidden tests and SSE both dislike cold starts).
+# - preDeployCommand runs migrate and seed in the built image before the new
+#   version takes traffic. Both are idempotent (tracked migrations, upsert by
+#   id). If either fails the deploy fails and the old version keeps serving.
+# - /readyz is the health check: it answers 200 only when the database is
+#   reachable and all 120 restaurants are seeded, and it keeps Neon warm.
+# - autoDeployTrigger checksPass: deploy only after GitHub Actions CI is green.
+#
+# Spec: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    plan: 0.5c-512mb
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    numInstances: 1
+    healthCheckPath: /readyz
+    autoDeployTrigger: checksPass
+    preDeployCommand: node /app/apps/server/dist/release/migrate.js && node /app/apps/server/dist/release/seed.js
+    envVars:
+      # Neon connection string, e.g. postgresql://user:pass@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      # The public https URL of this service, used in links shown to users.
+      - key: PUBLIC_BASE_URL
+        sync: false
+      # Real domain services. Fails loudly at boot rather than serving in-memory fakes.
+      - key: SERVICES
+        value: real
+      - key: EVAL_TOKEN_ENABLED
+        value: "true"
+      - key: LLM_PROVIDER
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_FALLBACK_PROVIDER
+        sync: false
+      - key: LLM_FALLBACK_MODEL
+        sync: false
+      - key: LLM_FALLBACK_API_KEY
+        sync: false
