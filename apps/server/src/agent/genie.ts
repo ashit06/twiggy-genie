@@ -468,7 +468,7 @@ export class Genie {
     turn.emitUsage();
     await this.deps.store.saveState(user.userId, conversationId, turn.state);
     const parts: MessagePart[] = turn.reply ? [{ type: 'text', text: turn.reply }, ...turn.parts] : [...turn.parts];
-    if (turn.memo.focus || turn.memo.offered) parts.push({ type: 'memo', memo: turn.memo });
+    if (turn.memo.focus || turn.memo.offered || turn.memo.wanted) parts.push({ type: 'memo', memo: turn.memo });
     await this.deps.store.addMessage(user.userId, conversationId, { id: messageId, role: 'assistant', parts });
     emit({ type: 'done', conversation_id: conversationId, message_id: messageId });
   }
@@ -769,6 +769,12 @@ export class Genie {
       lookup = { query: memo.offered.name, exact: memo.offered, near: [] };
       intent.restaurant_name = memo.offered.name;
       if (intent.kind !== 'edit') intent.kind = 'order';
+      // "Masala dosa from Spice House 7" -> "yes": still masala dosa, now from the offered restaurant.
+      if (memo.wanted && !intent.dish && !intent.cuisine && !intent.course) {
+        intent.dish = memo.wanted.dish;
+        intent.cuisine = memo.wanted.cuisine;
+        intent.course = memo.wanted.course as Intent['course'];
+      }
     } else if (
       !intent.restaurant_name &&
       answering &&
@@ -782,7 +788,10 @@ export class Genie {
       intent.restaurant_name = memo.focus.name;
     }
     if (lookup?.exact) turn.memo.focus = lookup.exact;
-    else if (lookup && lookup.near[0]) turn.memo.offered = lookup.near[0];
+    else if (lookup && lookup.near[0]) {
+      turn.memo.offered = lookup.near[0];
+      if (intent.dish || intent.cuisine || intent.course) turn.memo.wanted = { dish: intent.dish, cuisine: intent.cuisine, course: intent.course };
+    }
 
     const hint = timeOfDayHint(this.deps.clock.now(), lang);
     const decision = decideAskOrAct({

@@ -26,6 +26,8 @@ export interface TurnMemo {
   focus?: { id: string; name: string };
   /** The near match offered when the named restaurant was not found. */
   offered?: { id: string; name: string };
+  /** What the user asked for in the turn that offered the near match, so "yes" keeps it. */
+  wanted?: { dish: string | null; cuisine: string | null; course: string | null };
 }
 
 export interface Conversation {

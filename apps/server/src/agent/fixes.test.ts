@@ -191,6 +191,21 @@ describe('3. a restaurant name is not the food, and Genie stays with the restaur
   });
 });
 
+describe('3b. accepting a near match keeps what the user asked for', () => {
+  it('"masala dosa from Dosa Junction" -> "yes": looks for masala dosa at the offered restaurant only', async () => {
+    const { container, app } = mockApp();
+    const u = await signup(container, { diet: 'nonveg', city: 'Bengaluru' });
+    const ask = await chat(app, u.cookie, 'masala dosa from Dosa Junction');
+    expect(ask.text).toMatch(/closest name I have is Dosa Junction 7/);
+    const yes = await chat(app, u.cookie, 'yes', ask.conversationId);
+    expect(eventsOf(yes, 'tool-start').find((e) => e.name === 'get_menu')?.args).toMatchObject({ restaurant_id: 'R007' });
+    // R007 sells desserts: no masala dosa there, so Genie says so instead of ordering something else.
+    expect(previewOf(yes)).toBeUndefined();
+    expect(yes.text).toMatch(/no masala dosa/i);
+    expect((await cartOf(container, u.userId)).items).toHaveLength(0);
+  });
+});
+
 describe('4. double confirm: the arrival number is taken at the route, before any await', () => {
   it('a second confirm whose auth is slow (as on PGlite) still cannot skip the second card', async () => {
     const container = makeContainer();
