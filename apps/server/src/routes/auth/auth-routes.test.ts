@@ -196,6 +196,28 @@ describe('401 for every bad credential', () => {
     }
   });
 
+  it('the cookie only carries session tokens, even where requireAuth accepts other kinds', async () => {
+    const s = await signup();
+    const mcp = unwrap(await container.auth.createToken(s.user.id, { label: 'x' })).token;
+    const evalToken = unwrap(await container.auth.createEvalToken({ diet: 'veg' })).token;
+    const internal = unwrap(await container.auth.createInternalToken(s.user.id)).token;
+    const anyKind = new Hono<AppEnv>();
+    anyKind.use('*', requireAuth(container));
+    anyKind.get('/who', (c) => c.json(c.var.auth));
+    const bearerKinds = new Hono<AppEnv>();
+    bearerKinds.use('*', requireAuth(container, ['mcp', 'eval', 'internal']));
+    bearerKinds.get('/mcp', (c) => c.json(c.var.auth));
+    for (const t of [mcp, evalToken, internal]) {
+      // The same tokens work as bearer, so a 401 below is the cookie rule, not a bad token.
+      expect((await anyKind.request('/who', { headers: { authorization: `Bearer ${t}` } })).status).toBe(200);
+      expect((await bearerKinds.request('/mcp', { headers: { authorization: `Bearer ${t}` } })).status).toBe(200);
+      expect((await anyKind.request('/who', { headers: withCookie(t) })).status).toBe(401);
+      expect((await bearerKinds.request('/mcp', { headers: withCookie(t) })).status).toBe(401);
+    }
+    // A session cookie still works where sessions are accepted.
+    expect((await anyKind.request('/who', { headers: withCookie(s.cookie) })).status).toBe(200);
+  });
+
   it('revoked MCP token -> 401 at a bearer endpoint', async () => {
     const s = await signup();
     const probe = new Hono<AppEnv>();
