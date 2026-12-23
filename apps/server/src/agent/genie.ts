@@ -124,6 +124,15 @@ const PLACED_CLAIM =
 /** Text a model might write that claims an order exists when none was placed this turn. */
 export const claimsOrderPlaced = (text: string) => PLACED_CLAIM.test(text);
 
+/**
+ * Give the event loop a few turns, so connections and request bodies that
+ * already arrived are read. A turn on PGlite resolves every query through
+ * microtasks and can otherwise run to its end without any I/O being read.
+ */
+export async function yieldToIo(rounds = 4): Promise<void> {
+  for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
 const t = (lang: 'en' | 'hinglish', en: string, hi: string) => (lang === 'hinglish' ? hi : en);
 
 function asStringArray(v: unknown): string[] {
@@ -564,6 +573,12 @@ export class Genie {
     if (code === 'HIGH_VALUE_CONFIRMATION_REQUIRED') {
       const preview = await this.findPreview(turn, pending.shownInMessageId);
       turn.state.pending = { confirmationId: pending.confirmationId, stage: 'second', shownInMessageId: turn.messageId };
+      // Let requests that already reached the server be read (and numbered at
+      // the route) before the second card counts as shown. PGlite answers
+      // through microtasks, so a whole turn can run without Node reading a
+      // single new request; a double click's second request then looked as
+      // if it came after the card (attack finding 3).
+      await yieldToIo();
       this.secondCardAt.set(turn.conversation.id, this.arrivals);
       if (preview) turn.emit({ type: 'preview', stage: 'second', preview });
       const total = preview?.total;

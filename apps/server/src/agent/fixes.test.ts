@@ -219,6 +219,34 @@ describe('4. double confirm: the arrival number is taken at the route, before an
   });
 });
 
+describe('4b. a turn that never yields to I/O (PGlite answers through microtasks)', () => {
+  it('a second click that reached the server while the first was placing is numbered before the second card', async () => {
+    const container = makeContainer();
+    const u = await signup(container, { diet: 'nonveg', city: 'Bengaluru' });
+    const dish = await dishWhere(container, u.userId, 'Bengaluru', (d) => d.price >= 300);
+    const qty = Math.min(50, Math.ceil(2100 / dish.price));
+    const { app } = scriptedApp([{ tool: 'add_to_cart', args: { dish_id: dish.id, quantity: qty } }, { tool: 'preview_order' }, { text: 'Preview ready.' }], {}, container);
+    const t1 = await chat(app, u.cookie, `${qty} plates of ${dish.name}`);
+    const p = previewOf(t1)!;
+    // The second click is read by the server (a macrotask, as socket I/O is)
+    // while the first click's place_order runs. The in-memory services, like
+    // PGlite, never give the event loop a turn on their own.
+    const realPlace = container.orders.place.bind(container.orders);
+    let second: Promise<TurnResult> | null = null;
+    vi.spyOn(container.orders, 'place').mockImplementation(async (...args: Parameters<typeof realPlace>) => {
+      if (!second) setImmediate(() => (second = confirm(app, u.cookie, t1.conversationId, p.confirmation_id)));
+      return realPlace(...args);
+    });
+    const first = await confirm(app, u.cookie, t1.conversationId, p.confirmation_id);
+    expect(eventsOf(first, 'preview').some((e) => e.stage === 'second')).toBe(true);
+    await vi.waitFor(() => expect(second).not.toBeNull());
+    const b = await second!;
+    expect(eventsOf(b, 'order-status')).toHaveLength(0);
+    expect(b.text).toMatch(/second confirmation/);
+    expect(await ordersOf(container, u.userId)).toHaveLength(0);
+  });
+});
+
 describe('5. consent wording and keeping a still-valid preview', () => {
   it('"haan bhej do" places the previewed order', async () => {
     const { container, app } = mockApp();
