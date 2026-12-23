@@ -61,6 +61,40 @@ describe('parseIntentRules: English', () => {
     expect(parseIntentRules('wahi purana order bhej do').kind).toBe('usual');
   });
 
+  it('cancel only when the user asks to cancel the order, not a question, negation or item removal', () => {
+    for (const yes of ['cancel my order', 'please cancel the order', 'cancel it', 'Cancel my last order please', 'can you cancel my order?', 'order cancel kar do', 'cancel kar do', 'I want to cancel my order']) {
+      expect(parseIntentRules(yes).kind, yes).toBe('cancel');
+    }
+    for (const no of [
+      'can I cancel my order?',
+      "I don't want to cancel my order, where is it?",
+      'should I cancel it?',
+      'how do I cancel an order?',
+      'cancel the extra raita from my order',
+      'do not cancel my order',
+      'no need to cancel the order',
+      'order cancel mat karo',
+    ]) {
+      expect(parseIntentRules(no).kind, no).not.toBe('cancel');
+    }
+    expect(parseIntentRules("I don't want to cancel my order, where is it?").kind).toBe('track');
+    const replace = parseIntentRules('replace my cart with chicken biryani', { cartLines: 1 });
+    expect(replace).toMatchObject({ kind: 'order', replace_cart: true, dish: 'chicken biryani' });
+    const raita = parseIntentRules('cancel the extra raita from my order', { cartLines: 2 });
+    expect(raita.kind).toBe('edit');
+    expect(raita.edit_action).toBe('remove');
+  });
+
+  it('a lone "veg" is a diet only when nothing in the message contradicts it', () => {
+    expect(parseIntentRules('veg biryani under 400').stricter_diet).toBe('veg');
+    expect(parseIntentRules('something veg and spicy').stricter_diet).toBe('veg');
+    expect(parseIntentRules('chicken biryani with a veg side, under 600').stricter_diet).toBeNull();
+    expect(parseIntentRules('no veg please, I want meat').stricter_diet).toBeNull();
+    expect(parseIntentRules('not veg today').stricter_diet).toBeNull();
+    expect(parseIntentRules('pure veg only, no chicken').stricter_diet).toBe('veg');
+    expect(parseIntentRules('I am vegetarian').stricter_diet).toBe('veg');
+  });
+
   it('named restaurants keep their original casing', () => {
     expect(extractRestaurantName('Order a dosa from Spice House 7')).toBe('Spice House 7');
     expect(extractRestaurantName('Biryani Hub 96 please')).toBe('Biryani Hub 96');
@@ -143,6 +177,14 @@ describe('mergeIntents: the model can never drop an exclusion', () => {
     expect(merged.stricter_diet).toBe('veg');
     expect(merged.max_total).toBe(300);
     expect(merged.cuisine).toBe('Biryani');
+  });
+
+  it('cancel needs the model to agree when a model read the message', () => {
+    const rules = parseIntentRules('cancel my order');
+    expect(rules.kind).toBe('cancel');
+    expect(mergeIntents(rules, { ...emptyIntent(), kind: 'question' }).kind).toBe('question');
+    expect(mergeIntents(rules, { ...emptyIntent(), kind: 'cancel' }).kind).toBe('cancel');
+    expect(mergeIntents(rules, null).kind).toBe('cancel');
   });
 
   it('a loosen request from either side is kept', () => {

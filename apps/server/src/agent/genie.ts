@@ -95,6 +95,8 @@ class Turn {
     readonly conversation: Conversation,
     readonly messageId: string,
     private readonly sink: Emit,
+    /** Arrival number of the request this turn answers (see Genie.arrivals). */
+    readonly arrival: number = 0,
   ) {
     this.started = Date.now();
   }
@@ -204,6 +206,17 @@ class Turn {
 
 export class Genie {
   private readonly locks = new Map<string, Promise<unknown>>();
+  /**
+   * Every chat or confirm request gets an arrival number when it reaches the
+   * Genie, before it waits for the conversation lock. When a turn shows the
+   * second (high-value) card, the latest arrival number is recorded here.
+   * Consent is accepted at stage 'second' only from a request that arrived
+   * after that card was sent, so a double click or a repeated "yes" sent
+   * before the second card existed can never skip it. In-memory on purpose:
+   * after a restart there are no requests in flight.
+   */
+  private arrivals = 0;
+  private readonly secondCardAt = new Map<string, number>();
 
   constructor(private readonly deps: GenieDeps) {}
 
@@ -235,15 +248,23 @@ export class Genie {
 
   /** POST /api/chat. Always emits start first and done last. */
   async chat(user: TurnUser, conversationId: string, text: string, emit: Emit): Promise<void> {
-    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'message', text }));
+    const arrival = ++this.arrivals;
+    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'message', text }, arrival));
   }
 
   /** POST /api/chat/confirm: the Confirm button, same path as a typed yes, bound to the card's id. */
   async confirm(user: TurnUser, conversationId: string, confirmationId: string, emit: Emit): Promise<void> {
-    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'confirm', confirmationId }));
+    const arrival = ++this.arrivals;
+    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'confirm', confirmationId }, arrival));
   }
 
-  private async run(user: TurnUser, conversationId: string, emit: Emit, input: { kind: 'message'; text: string } | { kind: 'confirm'; confirmationId: string }) {
+  private async run(
+    user: TurnUser,
+    conversationId: string,
+    emit: Emit,
+    input: { kind: 'message'; text: string } | { kind: 'confirm'; confirmationId: string },
+    arrival: number,
+  ) {
     const conversation = await this.deps.store.get(user.userId, conversationId);
     const messageId = this.deps.ids.id('msg');
     emit({ type: 'start', conversation_id: conversationId, message_id: messageId });
@@ -252,7 +273,7 @@ export class Genie {
       emit({ type: 'done', conversation_id: conversationId, message_id: messageId });
       return;
     }
-    const turn = new Turn(this.deps, user, conversation, messageId, emit);
+    const turn = new Turn(this.deps, user, conversation, messageId, emit, arrival);
     const userText = input.kind === 'message' ? input.text : 'Confirm';
     const userParts: MessagePart[] = [{ type: 'text', text: userText }];
     if (input.kind === 'confirm') userParts.push({ type: 'event', event: { type: 'confirm', confirmation_id: input.confirmationId } });
@@ -294,9 +315,23 @@ export class Genie {
   private async placePending(turn: Turn) {
     const pending = turn.state.pending!;
     const lang = turn.state.language;
+    const shownAt = this.secondCardAt.get(turn.conversation.id);
+    if (pending.stage === 'second' && shownAt !== undefined && turn.arrival <= shownAt) {
+      // This consent was sent before the second card existed (a double click
+      // or a repeated "yes"), so it cannot be consent to that card.
+      turn.say(
+        t(
+          lang,
+          'This order is above ₹2,000, so it needs a second confirmation. Please check the second card and confirm once more to place it.',
+          'Ye order ₹2,000 se zyada ka hai, isliye doosra confirmation chahiye. Doosra card dekh kar ek aur baar confirm kijiye.',
+        ),
+      );
+      return;
+    }
     const res = await turn.call('place_order', { confirmation_id: pending.confirmationId, confirm_high_value: pending.stage === 'second' });
     if (res.ok) {
       turn.state.pending = null;
+      this.secondCardAt.delete(turn.conversation.id);
       const order = res.value.order as { id: string; status: string; placed_at: string; total: number; eta: { total: number }; restaurant: { name: string } };
       turn.emit({ type: 'order-status', order_id: order.id, status: order.status as never, at: order.placed_at, order: res.value.order as never });
       turn.say(
@@ -314,6 +349,7 @@ export class Genie {
     if (code === 'HIGH_VALUE_CONFIRMATION_REQUIRED') {
       const preview = await this.findPreview(turn, pending.shownInMessageId);
       turn.state.pending = { confirmationId: pending.confirmationId, stage: 'second', shownInMessageId: turn.messageId };
+      this.secondCardAt.set(turn.conversation.id, this.arrivals);
       if (preview) turn.emit({ type: 'preview', stage: 'second', preview });
       const total = preview?.total;
       turn.say(
@@ -405,6 +441,9 @@ export class Genie {
     if (pending) {
       const consent = classifyConsent(text);
       if (consent === 'YES') return this.placePending(turn);
+      // Without a model there is no step 3, so keep the preview: its Confirm
+      // button and a later "yes" still work.
+      if (consent === 'OTHER' && !this.modelAvailable()) return this.unavailable(turn);
       state.pending = null;
       if (consent === 'NO') {
         turn.say(t(state.language, "Okay, I won't place it. Your cart is still there. What would you like to change?", 'Theek hai, order nahi kiya. Cart waisa hi hai. Kya badalna hai?'));
@@ -412,15 +451,7 @@ export class Genie {
       }
     }
 
-    if (!this.modelAvailable()) {
-      turn.emit({
-        type: 'error',
-        code: 'LLM_UNAVAILABLE',
-        message: `Genie's AI model is not configured on this server, so chat is unavailable. ${this.unavailableReason()} You can still browse and order from the menu.`.trim(),
-        retryable: false,
-      });
-      return;
-    }
+    if (!this.modelAvailable()) return this.unavailable(turn);
 
     const profileRes = await turn.call('get_profile', {}, { trace: false });
     if (!profileRes.ok) throw new Error(`get_profile: ${profileRes.error.code}`);
@@ -480,6 +511,15 @@ export class Genie {
 
     if (intent.kind === 'usual') return this.usualTurn(turn, intent.replace_cart);
     await this.modelTurn(turn, { text, intent, decision, cart, profile, lookup, hint, history });
+  }
+
+  private unavailable(turn: Turn): void {
+    turn.emit({
+      type: 'error',
+      code: 'LLM_UNAVAILABLE',
+      message: `Genie's AI model is not configured on this server, so chat is unavailable. ${this.unavailableReason()} You can still browse and order from the menu.`.trim(),
+      retryable: false,
+    });
   }
 
   private async extractIntent(turn: Turn, text: string, cart: Cart, history: string[]): Promise<Intent> {

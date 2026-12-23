@@ -8,7 +8,7 @@ import {
   type Diet,
   type PreviewOrderOutput,
 } from '@twiggy/contracts';
-import { stricterOf, type Intent } from './intent';
+import { contradictsDiet, stricterOf, type Intent } from './intent';
 
 // Conversation constraints (LLD 8.1) and the preview check (LLD 8.2 step 4).
 // Chat can add constraints and exclusions; it can never remove a profile
@@ -52,7 +52,12 @@ export function nextConstraints(prev: Constraints, intent: Intent, opts: { profi
   const extraAllergens = [...new Set([...prev.extraAllergens, ...intent.extra_allergens])].sort();
   const wanted = stricterOf<Diet>(opts.profileDiet, intent.stricter_diet);
   const chatDiet = wanted && wanted !== opts.profileDiet ? (wanted as Exclude<Diet, 'nonveg'>) : undefined;
-  const stricterDiet = (stricterOf<Diet>(prev.stricterDiet, chatDiet) ?? undefined) as Constraints['stricterDiet'];
+  // A chat diet is the user's own wish for this chat, never a profile rule
+  // (the services enforce those). When the user later names a dish it rules
+  // out ("veg biryani", then "chicken biryani"), the newer request wins.
+  const named = [intent.dish, intent.edit_target].filter(Boolean).join(' ');
+  const kept = prev.stricterDiet && !chatDiet && contradictsDiet(named, prev.stricterDiet) ? undefined : prev.stricterDiet;
+  const stricterDiet = (stricterOf<Diet>(kept, chatDiet) ?? undefined) as Constraints['stricterDiet'];
 
   if (intent.kind === 'order') {
     return strip({

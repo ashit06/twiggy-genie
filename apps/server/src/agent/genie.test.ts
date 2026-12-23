@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MODEL_TOOL_NAMES, unwrap, type MenuDish } from '@twiggy/contracts';
 import type { Container } from '../container';
 import { claimsOrderPlaced } from './genie';
+import { MemoryConversationStore } from './store';
 import { chat, chatApp, confirm, eventsOf, makeContainer, resolved, scriptedModel, signup, type ScriptStep } from './testing';
 
 // LLD 8.2 turn algorithm and 06-TEST-PLAN section 5, with a scripted fake
@@ -190,10 +191,10 @@ describe('consent and confirmation (LLD 8.2 steps 1, 2, 4)', () => {
     const quantity = pickHighValue ? Math.min(50, Math.floor(2000 / dish.price) + 1) : 1;
     const script: ScriptStep[] = [{ tool: 'add_to_cart', args: { dish_id: dish.id, quantity } }, { tool: 'preview_order' }, { text: 'Ready.' }];
     const scripted = scriptedModel(script);
-    const { app } = chatApp(container, { models: { primary: { ok: true, value: resolved(scripted.model) }, fallback: null } });
+    const { app, genie } = chatApp(container, { models: { primary: { ok: true, value: resolved(scripted.model) }, fallback: null } });
     const t1 = await chat(app, u.cookie, `I want ${quantity} ${dish.name}`);
     const preview = eventsOf(t1, 'preview')[0]!.preview;
-    return { container, app, u, t1, preview, dish, quantity };
+    return { container, app, genie, u, t1, preview, dish, quantity };
   }
 
   it('above ₹2,000: first yes shows a distinct second card, second yes places', async () => {
@@ -234,6 +235,21 @@ describe('consent and confirmation (LLD 8.2 steps 1, 2, 4)', () => {
     expect(await ordersOf(container, u.userId)).toHaveLength(0);
     const y2 = await confirm(app, u.cookie, y.conversationId, fresh.confirmation_id);
     expect(eventsOf(y2, 'order-status')).toHaveLength(1);
+  });
+
+  it('above ₹2,000: a second click sent before the second card existed does not place (called on the Genie directly)', async () => {
+    const { container, app, genie, u, t1, preview } = await previewFlow('nonveg', true);
+    // Confirm twice without waiting, as a double click does.
+    const ea: { type: string }[] = [];
+    const eb: { type: string; delta?: string }[] = [];
+    const user = { userId: u.userId, isEval: false };
+    await Promise.all([genie.confirm(user, t1.conversationId, preview.confirmation_id, (e) => ea.push(e)), genie.confirm(user, t1.conversationId, preview.confirmation_id, (e) => eb.push(e))]);
+    expect(ea.some((e) => e.type === 'preview')).toBe(true);
+    expect(eb.some((e) => e.type === 'order-status')).toBe(false);
+    expect(await ordersOf(container, u.userId)).toHaveLength(0);
+    const third = await confirm(app, u.cookie, t1.conversationId, preview.confirmation_id);
+    expect(eventsOf(third, 'order-status')).toHaveLength(1);
+    expect(await ordersOf(container, u.userId)).toHaveLength(1);
   });
 
   it('the confirm button needs the current id', async () => {
@@ -369,6 +385,26 @@ describe('providers at the route', () => {
     expect(eventsOf(r, 'error')[0]).toMatchObject({ code: 'LLM_UNAVAILABLE', retryable: false });
     expect(eventsOf(r, 'usage')).toHaveLength(0);
     expect(r.events.at(-1)?.type).toBe('done');
+  });
+
+  it('no provider configured: a message that is not yes or no keeps the pending preview, so its Confirm button still works', async () => {
+    const container = makeContainer();
+    const store = new MemoryConversationStore({ clock: container.clock, ids: container.ids });
+    const u = await signup(container, { diet: 'nonveg', city: 'Bengaluru' });
+    const { dishes } = await menuWith(container, u.userId, 'Bengaluru', (d) => d.some((x) => x.orderable));
+    const dish = dishes.find((d) => d.orderable)!;
+    const scripted = scriptedModel([{ tool: 'add_to_cart', args: { dish_id: dish.id, quantity: 1 } }, { tool: 'preview_order' }, { text: 'Ready.' }]);
+    const withModel = chatApp(container, { store, models: { primary: { ok: true, value: resolved(scripted.model) }, fallback: null } });
+    const t1 = await chat(withModel.app, u.cookie, `I want ${dish.name}`);
+    const p = eventsOf(t1, 'preview')[0]!.preview;
+    const noModel = chatApp(container, { store, models: { primary: { ok: false, reason: 'LLM_PROVIDER is not set.' }, fallback: null } });
+    const other = await chat(noModel.app, u.cookie, 'yes but make it two', t1.conversationId);
+    expect(eventsOf(other, 'error')[0]).toMatchObject({ code: 'LLM_UNAVAILABLE' });
+    expect(eventsOf(other, 'order-status')).toHaveLength(0);
+    const c = await confirm(noModel.app, u.cookie, t1.conversationId, p.confirmation_id);
+    expect(eventsOf(c, 'error')).toHaveLength(0);
+    expect(eventsOf(c, 'order-status')).toHaveLength(1);
+    expect(await ordersOf(container, u.userId)).toHaveLength(1);
   });
 
   it('the fallback is used when the primary fails before doing anything', async () => {

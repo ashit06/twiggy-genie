@@ -48,6 +48,8 @@ export function classifyConsent(text: string): Consent {
   const list = tokens(text);
   if (!list) return 'OTHER';
   const joined = list.join(' ');
+  // "ha ha" is laughter, not consent ("ha" alone is Hinglish yes).
+  if (list.filter((w) => w === 'ha').length >= 2) return 'OTHER';
   if (YES_PHRASES.has(joined)) return 'YES';
   const isYes = list.some((w) => YES_CORE.has(w)) && list.every((w) => YES_CORE.has(w) || YES_FILLER.has(w)) && !list.some((w) => NO_CORE.has(w) || w === 'not' || w === 'but');
   // Lone fillers that read as yes only with a core word: "it", "order" alone are not consent.

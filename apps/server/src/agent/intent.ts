@@ -230,10 +230,32 @@ export function detectLoosen(t: string): boolean {
   );
 }
 
+/** Words that name meat, fish or egg. Used to tell "veg biryani" from "chicken biryani with a veg side". */
+const MEAT_RE = /\b(chicken|mutton|lamb|goat|fish|prawns?|shrimps?|crab|seafood|meat|keema|kheema|beef|pork|bacon|ham|sausages?|salami|pepperoni|tuna|salmon|murgh|murg|gosht|machli|machhi|non[\s-]?veg|nonveg)\b/;
+const EGG_RE = /\b(eggs?|anda|ande|omelet(te)?s?)\b/;
+
+/** True when dish words name something a diet does not allow (meat for veg, jain and eggetarian; egg for veg and jain). */
+export function contradictsDiet(words: string | null | undefined, diet: 'veg' | 'jain' | 'eggetarian'): boolean {
+  if (!words) return false;
+  const t = normaliseText(words);
+  if (MEAT_RE.test(t)) return true;
+  return diet !== 'eggetarian' && EGG_RE.test(t);
+}
+
 export function extractStricterDiet(t: string): Intent['stricter_diet'] {
   if (/\bjain\b/.test(t)) return 'jain';
-  if (/\b(pure veg|only veg|veg only|strictly veg|vegetarian|veg khana|shakahari|no meat|no chicken|no non[\s-]?veg)\b/.test(t)) return 'veg';
-  if (/(?<!non[\s-]?)\bveg\b/.test(t) && !/\bnon[\s-]?veg\b/.test(t)) return 'veg';
+  if (/\b(pure veg|only veg|veg only|strictly veg|vegetarian|veg khana|shakahari|no meat|no chicken|no non[\s-]?veg)\b/.test(t) && !/\b(not|no longer|nahi|nahin) (a )?vegetarian\b/.test(t)) return 'veg';
+  // A lone "veg" ("veg biryani", "something veg") only when nothing contradicts it:
+  // "chicken biryani with a veg side" and "no veg, I want meat" are not veg orders.
+  if (
+    /(?<!non[\s-]?)\bveg\b/.test(t) &&
+    !/\bnon[\s-]?veg\b/.test(t) &&
+    !/\b(no|not|without|skip|nahi|nahin)\s+veg\b|\bveg\s+(nahi|nahin|mat)\b/.test(t) &&
+    !MEAT_RE.test(t) &&
+    !EGG_RE.test(t)
+  ) {
+    return 'veg';
+  }
   if (/\beggetarian\b|\beggitarian\b/.test(t)) return 'eggetarian';
   return null;
 }
@@ -295,6 +317,31 @@ function extractQuantity(t: string): number | null {
   return n !== null && n >= 0 && n <= 50 ? n : null;
 }
 
+/**
+ * The user asks to cancel an order. Cancelling is irreversible, so this is
+ * strict: the object must be the order ("cancel my order", "cancel it",
+ * "order cancel kar do"); questions about cancelling ("can I cancel?",
+ * "should I cancel it?"), negations ("I don't want to cancel") and removing
+ * an item ("cancel the raita from my order") are not requests to cancel.
+ * "Can you cancel my order?" is a polite request and counts.
+ */
+export function wantsCancel(t: string): boolean {
+  if (!/\bcancel\b|\bnahi chahiye order\b/.test(t)) return false;
+  // Negations anywhere before the word, and Hinglish "cancel mat karo".
+  if (/\b(don't|dont|do not|does not|doesn't|not|never|no need to|won't|wont|didn't|didnt)\b[^.?!]{0,25}\bcancel/.test(t)) return false;
+  if (/\bcancel\s+(mat|na|nahi|nahin)\b|\bmat\s+cancel\b/.test(t)) return false;
+  // Questions about cancelling, as opposed to a polite request ("can you cancel").
+  if (/\b(can|could|may|should|shall|do|must|would) (i|we)\b[^.?!]{0,20}\bcancel\b|\bhow (do|can|could|to)\b[^.?!]{0,20}\bcancel\b|\b(is it|am i|is there)\b[^.?!]{0,25}\bcancel|\bcancel\w*\s+(policy|fee|charges?)\b/.test(t)) return false;
+  if (/\bnahi chahiye order\b/.test(t)) return true;
+  // The object of "cancel" must be the order itself.
+  return (
+    /\bcancel\s+(?:(?:my|the|this|that|our|your)\s+)?(?:(?:last|latest|current|recent|whole|entire|food|placed)\s+)?(?:order|it|everything)\b(?!\s+(?:item|line|dish))/.test(t) ||
+    /\border\b[^.?!]{0,15}\bcancel\s*(kar|karo|kardo|kar do|kijiye|karna|please|it)?\b(?![^.?!]*\bfrom\b)/.test(t) ||
+    /^(?:please\s+)?cancel(?:\s+(?:kar do|kardo|karo|kijiye|please|now))*[.!]?$/.test(t) ||
+    /\bcancel (kar do|kardo|karo|kijiye)\b/.test(t)
+  ) && !/\bcancel\s+(?:the|my|this|that)\s+(?!order\b|it\b)[a-z]+[^.?!]*\bfrom\b/.test(t);
+}
+
 const EDIT_RE = {
   setQuantity: /\bmake it (\w+)\b|\b(\w+) kar do\b|\bchange (?:the )?quantity\b|\bquantity (?:to )?\d+\b|^do (kar do|kardo|karo)\b/,
   increase: /\b(one|1) more\b|\bek aur\b|\banother one\b|\badd (?:one|1) more\b|\bdouble it\b/,
@@ -335,12 +382,12 @@ export function parseIntentRules(text: string, opts: { cartLines?: number } = {}
   if (/\b(track|where is|where's|status of|kahan hai|kab aayega|kab aaega|how long|eta of)\b.*\b(order|food|khana|delivery)?\b/.test(t) && /\b(order|food|khana|delivery|it|track)\b/.test(t)) {
     intent.kind = 'track';
   }
-  if (/\bcancel\b|\bcancel kar\b|\bnahi chahiye order\b/.test(t) && !/\b(don't|dont|do not|mat) cancel\b/.test(t) && /\border\b|\bit\b|\bkar do\b|\bkardo\b/.test(t)) {
-    intent.kind = 'cancel';
-  }
+  if (wantsCancel(t)) intent.kind = 'cancel';
   if (/\b(my usual|the usual|usual order|same as (last time|before|usual)|repeat (my )?(last )?order|order again|wahi purana|jo hamesha|hamesha wala|pichla order|last order again)\b/.test(t)) {
     intent.kind = 'usual';
   }
+  // "Replace my cart with chicken biryani" is a new order, not a swap of one line.
+  if (intent.kind === 'chitchat' && intent.replace_cart && (intent.dish || intent.cuisine)) intent.kind = 'order';
   if (intent.kind === 'chitchat') {
     let edit: Intent['edit_action'] = null;
     if (EDIT_RE.increase.test(t)) edit = 'increase';
@@ -398,7 +445,9 @@ export function canonicalCuisine(value: string | null | undefined): Cuisine | nu
  */
 export function mergeIntents(rules: Intent, model: Intent | null): Intent {
   if (!model) return rules;
-  const kind = rules.kind === 'usual' || rules.kind === 'track' || rules.kind === 'cancel' ? rules.kind : model.kind;
+  // Rules win for usual and track (reads). Cancel is irreversible, so when a
+  // model read the message it must agree: the rules alone cannot cancel.
+  const kind = rules.kind === 'usual' || rules.kind === 'track' ? rules.kind : model.kind;
   const clean = (s: string | null) => (s && s.trim() ? s.trim().slice(0, 80) : null);
   return {
     kind,

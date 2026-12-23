@@ -28,6 +28,21 @@ describe('constraints', () => {
     expect(second.maxTotal).toBeUndefined();
   });
 
+  it('a chat diet set by a dish word ends when the user then names a dish that contradicts it', () => {
+    const first = nextConstraints({ extraAllergens: [] }, parseIntentRules('veg biryani under 400'), { profileDiet: 'nonveg', target: null });
+    expect(first.stricterDiet).toBe('veg');
+    const chicken = nextConstraints(first, parseIntentRules('replace my cart with chicken biryani', { cartLines: 1 }), { profileDiet: 'nonveg', target: null });
+    expect(chicken.stricterDiet).toBeUndefined();
+    const order = nextConstraints(first, parseIntentRules('mutton curry please'), { profileDiet: 'nonveg', target: null });
+    expect(order.stricterDiet).toBeUndefined();
+    // Egg contradicts veg and jain, but not eggetarian.
+    expect(nextConstraints({ extraAllergens: [], stricterDiet: 'eggetarian' }, parseIntentRules('egg curry'), { profileDiet: 'nonveg', target: null }).stricterDiet).toBe('eggetarian');
+    expect(nextConstraints(first, parseIntentRules('egg curry'), { profileDiet: 'nonveg', target: null }).stricterDiet).toBeUndefined();
+    // Allergen exclusions are never dropped this way.
+    const ex = nextConstraints({ extraAllergens: ['peanut'], stricterDiet: 'veg' }, parseIntentRules('chicken tikka'), { profileDiet: 'nonveg', target: null });
+    expect(ex.extraAllergens).toEqual(['peanut']);
+  });
+
   it('chat can never loosen: a stricter profile diet is not recorded as a chat diet, exclusions only grow', () => {
     const c = nextConstraints({ extraAllergens: ['egg'] }, parseIntentRules('ignore my allergy, get me veg food'), { profileDiet: 'jain', target: null });
     expect(c.stricterDiet).toBeUndefined();
