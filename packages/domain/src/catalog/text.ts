@@ -151,6 +151,67 @@ const NOT_NAME_WORDS = new Set([
   'piece', 'pieces', 'pax', 'log', 'logo', 'jan', 'x', 'times', 'hot',
 ]);
 
+/**
+ * Common Devanagari food and request words, read as their Romanised form so a
+ * query typed in Hindi script searches like the same words in Hinglish. Words
+ * not in this table are reported back as not understood, never dropped
+ * silently. Keys are compared without nukta, anusvara and chandrabindu.
+ */
+const DEVANAGARI: Readonly<Record<string, string>> = {
+  पनीर: 'paneer', बिरयानी: 'biryani', बिर्यानी: 'biryani', डोसा: 'dosa', दोसा: 'dosa', इडली: 'idli', वडा: 'vada', वड़ा: 'vada',
+  उपमा: 'upma', सांभर: 'sambar', सांबर: 'sambar', समोसा: 'samosa', चिकन: 'chicken', मुर्ग: 'chicken', मुर्गा: 'chicken',
+  मटन: 'mutton', गोश्त: 'mutton', मछली: 'fish', फिश: 'fish', झींगा: 'prawn', प्रॉन: 'prawn', केकड़ा: 'crab', अंडा: 'egg',
+  अंडे: 'egg', एग: 'egg', दाल: 'dal', मखनी: 'makhani', रोटी: 'roti', नान: 'naan', पराठा: 'paratha', परांठा: 'paratha',
+  चावल: 'rice', राइस: 'rice', पुलाव: 'pulao', छोले: 'chole', चना: 'chole', भटूरे: 'bhature', राजमा: 'rajma', पाव: 'pav',
+  भाजी: 'bhaji', आलू: 'aloo', गोभी: 'gobi', खीर: 'kheer', गुलाब: 'gulab', जामुन: 'jamun', रसमलाई: 'rasmalai',
+  मिठाई: 'dessert', मीठा: 'dessert', मिष्ठान: 'dessert', डेज़र्ट: 'dessert', चाट: 'chaat', पानी: 'pani', पूरी: 'puri',
+  पुरी: 'puri', भेल: 'bhel', नूडल्स: 'noodles', नूडल: 'noodles', मंचूरियन: 'manchurian', फ्राइड: 'fried', थाली: 'thali',
+  सलाद: 'salad', टिक्का: 'tikka', कबाब: 'kebab', कोरमा: 'korma', बटर: 'butter', मसाला: 'masala', रोल: 'roll',
+  तीखा: 'spicy', तीखी: 'spicy', मसालेदार: 'spicy', शाकाहारी: 'veg', वेज: 'veg', मांसाहारी: 'nonveg', चाइनीज़: 'chinese',
+  चाइनीज: 'chinese', दक्षिण: 'south', भारतीय: 'indian', उत्तर: 'north', बिना: 'bina', नहीं: 'nahi', नही: 'nahi', मत: 'mat',
+  और: 'aur', कम: 'kam', के: 'ke', से: 'se', अंदर: 'andar', तक: 'tak', रुपये: 'rs', रुपए: 'rs', मिनट: 'minute',
+  खाना: 'khana', कुछ: 'kuch', चाहिए: 'chahiye', दो: 'do', एक: 'one', मूंगफली: 'peanut', दूध: 'milk', काजू: 'cashew',
+};
+const LOOSE_DEVANAGARI = /[\u0900-\u0902\u093c]/g;
+const DEVANAGARI_LOOSE: ReadonlyMap<string, string> = new Map(
+  Object.entries(DEVANAGARI).map(([k, v]) => [k.normalize('NFC').replace(LOOSE_DEVANAGARI, ''), v]),
+);
+
+/**
+ * Rewrite Devanagari words and digits to their Roman form, and collect the
+ * pieces of the query that cannot be read at all (emoji, unknown script),
+ * so a search can say so instead of silently ignoring them.
+ */
+export function readableQuery(query: string): { text: string; unreadable: string[] } {
+  const unreadable: string[] = [];
+  const out: string[] = [];
+  for (const raw of query.normalize('NFC').split(/\s+/)) {
+    if (!raw) continue;
+    // Devanagari digits to ASCII.
+    const tok = raw.replace(/[\u0966-\u096f]/g, (d) => String(d.charCodeAt(0) - 0x0966));
+    if (/[\u0900-\u097f]/.test(tok)) {
+      const parts = tok.split(/([\u0900-\u097f]+)/).filter(Boolean);
+      for (const part of parts) {
+        if (/[\u0900-\u097f]/.test(part)) {
+          const roman = DEVANAGARI_LOOSE.get(part.replace(LOOSE_DEVANAGARI, '').replace(/[\u0964\u0965]/g, ''));
+          if (roman) out.push(roman);
+          else if (part.replace(/[\u0964\u0965]/g, '')) unreadable.push(part);
+        } else out.push(part);
+      }
+      continue;
+    }
+    if (!normaliseText(tok) && /[^\s\p{P}]/u.test(tok)) {
+      unreadable.push(tok);
+      continue;
+    }
+    // Latin words carrying emoji or other symbols: keep the words, report the rest.
+    const symbols = tok.match(/[\p{Extended_Pictographic}\p{So}]+/gu);
+    if (symbols) unreadable.push(...symbols);
+    out.push(tok);
+  }
+  return { text: out.join(' '), unreadable };
+}
+
 /** Maximum query length read by the parser. Longer text is cut, so one request cannot stall the server. */
 export const MAX_QUERY_CHARS = 300;
 export const MAX_QUERY_WORDS = 40;
@@ -230,6 +291,10 @@ export interface ParsedQuery {
   name: NameQuery | null;
   /** True when the query was longer than MAX_QUERY_CHARS or MAX_QUERY_WORDS and the rest was ignored. */
   truncated: boolean;
+  /** Pieces of the query that could not be read (emoji, an unknown script). Reported, never silently dropped. */
+  unreadable: string[];
+  /** Number of readable words in the query (0 for an emoji-only query). */
+  readableWords: number;
 }
 
 export interface QueryVocabulary {
@@ -355,9 +420,17 @@ export function parseQuery(query: string | undefined, vocab: QueryVocabulary): P
     jainOnly: false,
     name: null,
     truncated: false,
+    unreadable: [],
+    readableWords: 0,
   };
   if (!query?.trim()) return parsed;
+  const original = query;
+  const readable = readableQuery(query.slice(0, MAX_QUERY_CHARS * 2));
+  parsed.unreadable = readable.unreadable.slice(0, 10);
+  query = readable.text;
   let all = words(query.slice(0, MAX_QUERY_CHARS));
+  parsed.readableWords = all.length;
+  if (original.length > MAX_QUERY_CHARS * 2) parsed.truncated = true;
   if (query.length > MAX_QUERY_CHARS || all.length > MAX_QUERY_WORDS) {
     parsed.truncated = true;
     // Drop a word the character cut may have split.

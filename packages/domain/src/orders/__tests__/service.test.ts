@@ -596,6 +596,15 @@ describe('track, list and cancel', () => {
     return unwrap(await c.service.place(u, { confirmation_id: preview.confirmation_id, confirm_high_value: false })).order;
   }
 
+  it('an empty or blank order_id means the latest order (attack finding 8)', async () => {
+    const c = ctx();
+    const u = await c.user({ diet: 'veg' });
+    const none = await c.service.track(u, { order_id: '' });
+    expect(none).toMatchObject({ ok: false, error: { code: 'ORDER_NOT_FOUND', message: 'You have no orders yet.' } });
+    const order = await placeOne(c, u);
+    for (const id of ['', '   ']) expect(unwrap(await c.service.track(u, { order_id: id })).order.id).toBe(order.id);
+  });
+
   it('tracks the latest order by default and follows the fake clock through every stage', async () => {
     const c = ctx();
     const u = await c.user({ diet: 'veg' });

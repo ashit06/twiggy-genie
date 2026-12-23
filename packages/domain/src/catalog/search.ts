@@ -22,6 +22,7 @@ import {
   MAX_QUERY_WORDS,
   baseDishName,
   canonicalToken,
+  detectName,
   editDistance,
   parseQuery,
   tokenSet,
@@ -641,6 +642,27 @@ export function vocabularyFor(index: CatalogIndex, guards: GuardrailService): Qu
   };
 }
 
+/** A restaurant name given on its own (restaurant_name), as a name query. */
+export function nameQueryFrom(text: string, vocab: QueryVocabulary): NameQuery | null {
+  const ws = words(text.slice(0, 100));
+  if (!ws.length) return null;
+  const detected = detectName(ws, vocab).name;
+  if (detected) return detected;
+  const last = ws.at(-1)!;
+  const number = /^\d+$/.test(last) ? Number(last) : null;
+  const stem = number === null ? ws : ws.slice(0, -1);
+  return stem.length ? { text: ws.join(' '), stem, number } : null;
+}
+
+/** Warning for query text that could not be read (emoji, an unknown script). */
+function unreadableWarning(pieces: readonly string[]): Warning {
+  return warning(
+    'QUERY_NOT_UNDERSTOOD',
+    `Could not read ${pieces.map((p) => `"${p}"`).join(', ')} in the query, so ${pieces.length === 1 ? 'it was' : 'they were'} ignored. Use dish or cuisine words in English or Hinglish (Hindi script is read for common food words).`,
+    { field: 'query', ignored: [...pieces] },
+  );
+}
+
 export function runSearch(
   index: CatalogIndex,
   guards: GuardrailService,
@@ -649,6 +671,11 @@ export function runSearch(
   input: SearchRestaurantsInput,
 ): SearchRestaurantsOutput {
   const parsed = parseQuery(input.query, vocab);
+  // restaurant_name (Phase 3): the named restaurant wins over a name inside the query.
+  if (input.restaurant_name?.trim()) {
+    const named = nameQueryFrom(input.restaurant_name, vocab);
+    if (named) parsed.name = named;
+  }
   const extraAllergens = [...(input.exclude_allergens ?? []), ...parsed.extraAllergens];
   const ctx: SearchContext = { index, guards, profile, extraAllergens, reasons: new Map() };
   const city = profile.address.city;
@@ -656,6 +683,7 @@ export function runSearch(
   const allergenNote = guards.normaliseAllergens([...profile.custom_allergens, ...extraAllergens]).warnings;
   warnings.push(...allergenNote.filter((w) => w.code === 'ALLERGEN_NOT_VERIFIABLE'));
   if (parsed.truncated) warnings.push(truncatedWarning(input.query ?? ''));
+  if (parsed.unreadable.length) warnings.push(unreadableWarning(parsed.unreadable));
 
   const empty = (reason: string, extra: Partial<SearchRestaurantsOutput> = {}): SearchRestaurantsOutput => ({
     restaurants: [],
@@ -667,6 +695,14 @@ export function runSearch(
     warnings,
     ...extra,
   });
+
+  // Nothing in the query could be read (emoji only, an unknown script): say
+  // so, and never answer with an unrelated list.
+  if (parsed.unreadable.length && parsed.readableWords === 0 && !parsed.name && !input.cuisine) {
+    return empty(`The query ${quote(input.query ?? '')} could not be read, so nothing was searched. Ask the user for a dish or cuisine in words, e.g. "paneer", "biryani" or "Chinese".`, {
+      relaxation_hints: [`Known cuisines: ${CUISINES.join(', ')}.`],
+    });
+  }
 
   const cuisine = resolveCuisine(input.cuisine);
   if (cuisine === 'unknown') {
@@ -756,9 +792,44 @@ export function runSearch(
     ? [...blockedSource.entries()].slice(0, 10).map(([name, reasons]) => ({ name, reasons: [...reasons] }))
     : [];
 
+  // A named restaurant that exists here: say so plainly, with its id and
+  // open status, whether or not it has a safe match (Phase 3, item 5).
+  const namedHere = scope && scope.size === 1 ? index.restaurants.get([...scope][0]!) ?? null : null;
+  const namedInfo = (hasMatch: boolean, note: string) =>
+    namedHere ? { id: namedHere.id, name: namedHere.name, city: namedHere.city, is_open: namedHere.is_open, has_safe_match: hasMatch, note } : null;
+
+  if (!ranked.length && namedHere && (effective.terms.length > 0 || effective.cuisine !== null)) {
+    // The restaurant exists but has no safe match for the request. Offer
+    // other restaurants, labelled as alternatives, never as the named one.
+    const why = emptyReason(ctx, effective, parsed, res);
+    const state = namedHere.is_open ? 'open' : 'closed right now';
+    const note = `${namedHere.name} (${namedHere.id}) exists in ${city} and is ${state}, but ${why.replace(/\.$/, '')}. Call get_menu with restaurant_id ${namedHere.id} to see what it does offer. Any restaurants listed here are alternatives, not ${namedHere.name}.`;
+    const wider = run(ctx, { ...effective, scope: null });
+    const others = rank(wider.matched, index, input.sort ?? 'relevance').filter((r) => r.restaurant.id !== namedHere.id);
+    warnings.push(
+      warning('CONSTRAINT_RELAXED', `${namedHere.name} has no safe match for this request, so other restaurants are listed as alternatives.`, {
+        field: 'restaurant_name',
+        restaurant_id: namedHere.id,
+      }),
+    );
+    return {
+      restaurants: others.slice(0, input.limit ?? 10).map((r) => ({ ...toResult(r, profile), is_alternative: true })),
+      named_restaurant: namedInfo(false, note),
+      name_matches: nameMatches,
+      total_matches: others.length,
+      blocked_matches,
+      empty_reason: others.length ? null : `${why} No other restaurant in ${city} has a safe match either.`,
+      relaxation_hints: [`Call get_menu with restaurant_id ${namedHere.id} to see what ${namedHere.name} offers.`],
+      warnings,
+    };
+  }
+
   if (!ranked.length) {
     return {
       restaurants: [],
+      named_restaurant: namedHere
+        ? namedInfo(false, `${namedHere.name} (${namedHere.id}) exists in ${city} and is ${namedHere.is_open ? 'open' : 'closed right now'}, but nothing there fits this request. Call get_menu with restaurant_id ${namedHere.id} to see its dishes.`)
+        : null,
       name_matches: nameMatches,
       total_matches: 0,
       blocked_matches,
@@ -769,6 +840,9 @@ export function runSearch(
   }
   return {
     restaurants: ranked.slice(0, input.limit ?? 10).map((r) => toResult(r, profile)),
+    named_restaurant: namedHere
+      ? namedInfo(true, `${namedHere.name} (${namedHere.id}) exists in ${city}, is ${namedHere.is_open ? 'open' : 'closed right now'}, and has safe dishes for this request.`)
+      : null,
     name_matches: nameMatches,
     total_matches: ranked.length,
     blocked_matches,

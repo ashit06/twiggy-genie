@@ -450,8 +450,10 @@ export class PostgresOrderService implements OrderService {
   async track(userId: string, input: TrackOrderInput): Promise<Result<TrackOrderOutput>> {
     const db = this.deps.db;
     let row: OrderRow | null;
-    if (input.order_id !== undefined) {
-      row = storableId(input.order_id) ? await findOrder(db, userId, input.order_id) : null;
+    // An empty or blank id means "no id": the latest order (attack finding 8).
+    const orderId = typeof input.order_id === 'string' && input.order_id.trim() ? input.order_id.trim() : undefined;
+    if (orderId !== undefined) {
+      row = storableId(orderId) ? await findOrder(db, userId, orderId) : null;
     } else {
       const [latest] = await db
         .select()
@@ -462,7 +464,7 @@ export class PostgresOrderService implements OrderService {
       row = latest ?? null;
     }
     if (!row) {
-      return err('ORDER_NOT_FOUND', input.order_id !== undefined ? `No order ${input.order_id}.` : 'You have no orders yet.', {
+      return err('ORDER_NOT_FOUND', orderId !== undefined ? `No order ${orderId.slice(0, 80)}.` : 'You have no orders yet.', {
         next_step: 'Use the order id returned by place_order.',
       });
     }

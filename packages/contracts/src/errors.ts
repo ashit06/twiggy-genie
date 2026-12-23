@@ -144,6 +144,12 @@ export const WARNING_CODES = [
   'BUDGET_EXCEEDED',
   /** A search constraint was relaxed to find results (e.g. spice 4 -> 3). */
   'CONSTRAINT_RELAXED',
+  /** An argument the tool does not take was ignored (Phase 3, additive). */
+  'ARGUMENT_IGNORED',
+  /** Part or all of a text query could not be read (e.g. emoji, an unknown script). */
+  'QUERY_NOT_UNDERSTOOD',
+  /** A cart line the current profile no longer allows; preview_order will refuse it. */
+  'CART_ITEM_BLOCKED',
 ] as const;
 export const WarningCodeSchema = z.enum(WARNING_CODES);
 export type WarningCode = z.infer<typeof WarningCodeSchema>;

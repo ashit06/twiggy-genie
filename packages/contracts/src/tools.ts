@@ -27,6 +27,10 @@ const NonNegative = z.number().min(0);
 
 export const SearchRestaurantsInputSchema = z.object({
   query: z.string().optional().describe('Dish or cuisine words, e.g. "chicken biryani". Matches dish names and cuisine.'),
+  restaurant_name: z
+    .string()
+    .optional()
+    .describe('A restaurant the user named, e.g. "Dosa House 41". Limits the search to it; the result says whether it exists and, if it has no safe match, lists other restaurants as alternatives.'),
   cuisine: z.string().optional().describe('Cuisine name, e.g. "Chinese", "South Indian". Case-insensitive.'),
   veg_only: z.boolean().optional().describe('Only veg dishes. Can only tighten the profile diet.'),
   max_price: NonNegative.optional().describe('Maximum price per dish in rupees.'),
@@ -105,6 +109,8 @@ export const RestaurantResultSchema = RestaurantSchema.pick({
   travel_minutes: z.number().int(),
   /** Up to 5 dishes that match and are allowed for this user. Never a blocked dish. */
   matching_dishes: z.array(DishSummarySchema).max(5),
+  /** True when this restaurant is not the one the user named, only an alternative to it (see named_restaurant). */
+  is_alternative: z.boolean().optional(),
 });
 export type RestaurantResult = z.infer<typeof RestaurantResultSchema>;
 
@@ -121,8 +127,22 @@ export const BlockedMatchSchema = z.object({
   reasons: z.array(z.string()),
 });
 
+/** The restaurant the user named, when it exists in their city (additive, Phase 3). */
+export const NamedRestaurantSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  city: CitySchema,
+  is_open: z.boolean(),
+  /** Whether it has a dish that matches the request and is safe for this user. */
+  has_safe_match: z.boolean(),
+  /** One sentence for the model to relay, e.g. that it exists but has no safe match. */
+  note: z.string(),
+});
+
 export const SearchRestaurantsOutputSchema = z.object({
   restaurants: z.array(RestaurantResultSchema),
+  /** Set when the request named an existing restaurant in the user's city. */
+  named_restaurant: NamedRestaurantSchema.nullable().optional(),
   /** Restaurant-name lookups, kept apart from food matches (LLD 5). */
   name_matches: z.array(NameMatchSchema),
   total_matches: z.number().int(),
@@ -146,6 +166,8 @@ export const GetMenuOutputSchema = z.object({
   restaurant: RestaurantSchema.omit({ lat: true, lng: true }).extend({ travel_minutes: z.number().int() }),
   /** All 25 dishes, safe ones first. */
   dishes: z.array(MenuDishSchema),
+  /** Why no dish is listed (filters or query matched nothing). Null or absent when dishes are listed. */
+  empty_reason: z.string().nullable().optional(),
   warnings: z.array(WarningSchema),
 });
 export type GetMenuOutput = z.infer<typeof GetMenuOutputSchema>;
