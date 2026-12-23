@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPasswordHasher, DEFAULT_SCRYPT_PARAMS, TEST_SCRYPT_PARAMS } from './password';
+import { createPasswordHasher, DEFAULT_SCRYPT_PARAMS, TEST_SCRYPT_PARAMS, type DeriveCost } from './password';
 
 describe('password hashing (scrypt)', () => {
   const hasher = createPasswordHasher(TEST_SCRYPT_PARAMS);
@@ -34,6 +34,20 @@ describe('password hashing (scrypt)', () => {
 
   it('the dummy check is always false', async () => {
     expect(await hasher.verifyDummy('anything')).toBe(false);
+  });
+
+  it('the dummy check runs one real scrypt derivation with the same cost as verify', async () => {
+    const derives: DeriveCost[] = [];
+    const observed = createPasswordHasher(TEST_SCRYPT_PARAMS, { onDerive: (c) => derives.push(c) });
+    const stored = await observed.hash('correct horse battery');
+    await observed.warmUp();
+    derives.length = 0;
+    expect(await observed.verify('wrong horse battery', stored)).toBe(false);
+    const real = derives.splice(0);
+    expect(await observed.verifyDummy('wrong horse battery')).toBe(false);
+    expect(real).toHaveLength(1);
+    expect(derives).toEqual(real);
+    expect(derives[0]).toEqual({ N: TEST_SCRYPT_PARAMS.N, r: TEST_SCRYPT_PARAMS.r, p: TEST_SCRYPT_PARAMS.p, keyLength: TEST_SCRYPT_PARAMS.keyLength });
   });
 
   it('production parameters follow OWASP (N=2^15, r=8, p=3) and round-trip', async () => {

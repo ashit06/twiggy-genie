@@ -5,7 +5,9 @@ export {
   createPasswordHasher,
   DEFAULT_SCRYPT_PARAMS,
   TEST_SCRYPT_PARAMS,
+  type DeriveCost,
   type PasswordHasher,
+  type PasswordHasherOptions,
   type ScryptParams,
 } from './password';
 export { hashToken, looksLikeToken, MAX_TOKEN_LENGTH } from './tokens';

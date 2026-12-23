@@ -95,22 +95,45 @@ export interface PasswordHasher {
   warmUp(): Promise<void>;
 }
 
-export function createPasswordHasher(params: ScryptParams = DEFAULT_SCRYPT_PARAMS): PasswordHasher {
+/** The cost of one scrypt derivation, reported to `onDerive`. */
+export interface DeriveCost {
+  N: number;
+  r: number;
+  p: number;
+  keyLength: number;
+}
+
+export interface PasswordHasherOptions {
+  /**
+   * Called after every scrypt derivation with its cost. Lets tests prove that
+   * the dummy check for an unknown email does the same work as a real one.
+   */
+  onDerive?: (cost: DeriveCost) => void;
+}
+
+export function createPasswordHasher(params: ScryptParams = DEFAULT_SCRYPT_PARAMS, options: PasswordHasherOptions = {}): PasswordHasher {
   const limiter = new Limiter(MAX_CONCURRENT);
+  const derive = async (password: string, salt: Buffer, cost: DeriveCost) => {
+    const key = await scrypt(password, salt, cost);
+    options.onDerive?.({ N: cost.N, r: cost.r, p: cost.p, keyLength: cost.keyLength });
+    return key;
+  };
   let dummy: Promise<string> | null = null;
   const dummyHash = () => (dummy ??= hash(randomBytes(32).toString('base64url')));
 
   const hash = (password: string) =>
     limiter.run(async () => {
       const salt = randomBytes(params.saltLength);
-      const key = await scrypt(password, salt, params);
+      const key = await derive(password, salt, params);
       return `scrypt$${params.N}$${params.r}$${params.p}$${b64(salt)}$${b64(key)}`;
     });
 
   const verify = async (password: string, stored: string) => {
     const parsed = parse(stored);
     if (!parsed) return false;
-    const key = await limiter.run(() => scrypt(password, parsed.salt, { ...parsed, keyLength: parsed.hash.length }));
+    const key = await limiter.run(() =>
+      derive(password, parsed.salt, { N: parsed.N, r: parsed.r, p: parsed.p, keyLength: parsed.hash.length }),
+    );
     return key.length === parsed.hash.length && timingSafeEqual(key, parsed.hash);
   };
 

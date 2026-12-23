@@ -4,17 +4,20 @@ import { CITY_CENTRE, DIETS, FakeClock, SequentialIds, unwrap, type AuthService,
 import { tokens, users, type DbHandle } from '@twiggy/db';
 import { createTestDb } from '@twiggy/db/testing';
 import { createProfileService } from '../profile';
-import { createAuthService, createPasswordHasher, hashToken, MAX_ACTIVE_MCP_TOKENS, TEST_SCRYPT_PARAMS, type PasswordHasher } from './index';
+import { createAuthService, createPasswordHasher, hashToken, MAX_ACTIVE_MCP_TOKENS, TEST_SCRYPT_PARAMS, type DeriveCost, type PasswordHasher } from './index';
 
 let handle: DbHandle;
 let clock: FakeClock;
 let auth: AuthService;
 let profiles: ProfileService;
 let calls: { hash: number; verify: number; dummy: number };
+/** Every scrypt derivation the hasher actually ran, with its cost. */
+let derives: DeriveCost[];
+let hasher: PasswordHasher;
 
-/** Real scrypt with cheap parameters, counting calls. */
+/** Real scrypt with cheap parameters, counting calls and the derivations they run. */
 function countingHasher(): PasswordHasher {
-  const real = createPasswordHasher(TEST_SCRYPT_PARAMS);
+  const real = createPasswordHasher(TEST_SCRYPT_PARAMS, { onDerive: (c) => derives.push(c) });
   return {
     hash: (p) => (calls.hash++, real.hash(p)),
     verify: (p, s) => (calls.verify++, real.verify(p, s)),
@@ -29,9 +32,11 @@ beforeAll(async () => {
 afterAll(async () => {
   await handle?.close();
 });
-beforeEach(() => {
+beforeEach(async () => {
   clock = new FakeClock('2026-03-01T10:00:00.000Z');
   calls = { hash: 0, verify: 0, dummy: 0 };
+  derives = [];
+  hasher = countingHasher();
   // Fresh ids per test, but never colliding with rows from earlier tests.
   const ids = new SequentialIds();
   const prefix = `t${Math.random().toString(36).slice(2, 8)}`;
@@ -40,8 +45,11 @@ beforeEach(() => {
     confirmationId: () => ids.confirmationId(),
     token: () => ids.token().replace('test_', `test_${prefix}_`),
   };
-  auth = createAuthService({ db: handle.db, clock, ids: scoped, passwords: countingHasher() });
+  auth = createAuthService({ db: handle.db, clock, ids: scoped, passwords: hasher });
   profiles = createProfileService({ db: handle.db, clock });
+  // The dummy hash is made when the service is created; keep it out of the counts.
+  await hasher.warmUp();
+  derives = [];
 });
 
 const email = () => `user${Math.random().toString(36).slice(2, 10)}@example.com`;
@@ -116,10 +124,15 @@ describe('login and logout', () => {
     const e = email();
     unwrap(await auth.signup({ email: e, password: 'correct horse', diet: 'veg', allergens: [] }));
     calls = { hash: 0, verify: 0, dummy: 0 };
+    derives = [];
     const wrong = await auth.login({ email: e, password: 'wrong horse' });
     expect(calls).toEqual({ hash: 0, verify: 1, dummy: 0 });
+    const realWork = derives.splice(0);
     const unknown = await auth.login({ email: 'nobody@example.com', password: 'wrong horse' });
     expect(calls).toEqual({ hash: 0, verify: 1, dummy: 1 });
+    // Not just a call: the unknown email ran a real scrypt derivation of the same cost.
+    expect(realWork).toEqual([{ N: TEST_SCRYPT_PARAMS.N, r: TEST_SCRYPT_PARAMS.r, p: TEST_SCRYPT_PARAMS.p, keyLength: TEST_SCRYPT_PARAMS.keyLength }]);
+    expect(derives).toEqual(realWork);
     expect(wrong).toEqual(unknown);
     expect(wrong).toMatchObject({ ok: false, error: { code: 'INVALID_CREDENTIALS' } });
   });
@@ -128,6 +141,7 @@ describe('login and logout', () => {
     const long = await auth.login({ email: email(), password: 'x'.repeat(10_000) });
     expect(long).toMatchObject({ ok: false, error: { code: 'INVALID_CREDENTIALS' } });
     expect(calls.dummy).toBe(1);
+    expect(derives).toEqual([{ N: TEST_SCRYPT_PARAMS.N, r: TEST_SCRYPT_PARAMS.r, p: TEST_SCRYPT_PARAMS.p, keyLength: TEST_SCRYPT_PARAMS.keyLength }]);
   });
 
   it('logout revokes the session; unknown tokens are ignored', async () => {
