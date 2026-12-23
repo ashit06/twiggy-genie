@@ -53,6 +53,12 @@ function cookieFrom(res: Response): string {
   return m[1]!;
 }
 
+function deviceFrom(res: Response): string {
+  const m = /twg_device=([^;]*)/.exec(res.headers.get('set-cookie') ?? '');
+  if (!m) throw new Error('no device cookie');
+  return m[1]!;
+}
+
 const email = () => `u${Math.random().toString(36).slice(2, 10)}@example.com`;
 
 async function signup(over: Record<string, unknown> = {}) {
@@ -419,6 +425,37 @@ describe('rate limits', () => {
       expect((await post('/api/auth/login', { email: e, password: 'wrong one!' })).status).toBe(401);
     }
     expect((await post('/api/auth/login', { email: e, password: 'wrong one!' })).status).toBe(429);
+  });
+
+  it('strangers filling the per-email bucket cannot lock out a browser that signed in before', async () => {
+    const s = await signup();
+    const device = deviceFrom(s.res);
+    // Ten wrong guesses from ten IPs fill the shared bucket for this email.
+    for (let i = 0; i < RATE_LIMITS.loginEmail.capacity; i++) {
+      expect((await post('/api/auth/login', { email: s.email, password: 'wrong one!' })).status).toBe(401);
+    }
+    expect((await post('/api/auth/login', { email: s.email, password: 'correct horse' })).status).toBe(429);
+    // The owner's browser, from a fresh IP, still gets in and keeps its device id.
+    const owner = await post('/api/auth/login', { email: s.email, password: 'correct horse' }, { cookie: `twg_device=${device}` });
+    expect(owner.status).toBe(200);
+    expect(deviceFrom(owner)).toBe(device);
+    // A made-up device id, or one trusted for another email, gets the shared bucket.
+    const other = await signup();
+    for (const forged of ['twg_madeup', deviceFrom(other.res)]) {
+      const res = await post('/api/auth/login', { email: s.email, password: 'correct horse' }, { cookie: `twg_device=${forged}` });
+      expect(res.status).toBe(429);
+    }
+  });
+
+  it('a trusted device has its own per-email limit', async () => {
+    const s = await signup();
+    const cookie = `twg_device=${deviceFrom(s.res)}`;
+    for (let i = 0; i < RATE_LIMITS.loginDevice.capacity; i++) {
+      expect((await post('/api/auth/login', { email: s.email, password: 'wrong one!' }, { cookie })).status).toBe(401);
+    }
+    expect((await post('/api/auth/login', { email: s.email, password: 'wrong one!' }, { cookie })).status).toBe(429);
+    // Its failures did not touch the shared bucket.
+    expect((await post('/api/auth/login', { email: s.email, password: 'correct horse' })).status).toBe(200);
   });
 
   it('signup is limited per IP', async () => {

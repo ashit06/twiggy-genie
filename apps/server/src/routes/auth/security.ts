@@ -116,3 +116,17 @@ export function setSessionCookie(c: Context, token: string, publicBaseUrl?: stri
 export function clearSessionCookie(c: Context, publicBaseUrl?: string): void {
   deleteCookie(c, SESSION_COOKIE, { path: '/', httpOnly: true, sameSite: 'Lax', secure: isHttpsRequest(c, publicBaseUrl) });
 }
+
+/** Marks a browser that has logged in before; see TrustedDevices. Not a credential. */
+export const DEVICE_COOKIE = 'twg_device';
+const DEVICE_TTL_DAYS = 365;
+
+export function setDeviceCookie(c: Context, deviceId: string, publicBaseUrl?: string): void {
+  setCookie(c, DEVICE_COOKIE, deviceId, {
+    httpOnly: true,
+    sameSite: 'Lax',
+    path: '/api/auth',
+    secure: isHttpsRequest(c, publicBaseUrl),
+    maxAge: DEVICE_TTL_DAYS * 86_400,
+  });
+}

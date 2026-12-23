@@ -21,8 +21,17 @@ export interface RateLimitRule {
  */
 export const RATE_LIMITS = {
   login: { capacity: 20, refillPerSecond: 1 / 15 },
-  /** Per email address, so a distributed guesser is slowed too. */
+  /**
+   * Per email address, so a distributed guesser is slowed too. Applies to
+   * clients without a trusted device cookie for that email.
+   */
   loginEmail: { capacity: 10, refillPerSecond: 1 / 60 },
+  /**
+   * Per email and trusted device. A browser that has logged in to an account
+   * before gets its own bucket, so strangers exhausting the shared per-email
+   * bucket cannot lock the owner out (OWASP "device cookies").
+   */
+  loginDevice: { capacity: 10, refillPerSecond: 1 / 60 },
   signup: { capacity: 10, refillPerSecond: 1 / 30 },
   evalToken: { capacity: 300, refillPerSecond: 1 },
 } as const satisfies Record<string, RateLimitRule>;
@@ -66,6 +75,31 @@ export class RateLimiter {
       if (oldest === undefined) break;
       this.buckets.delete(oldest);
     }
+  }
+}
+
+/**
+ * Device ids handed out on successful sign-up or login, each bound to one
+ * email. In memory, like the buckets, and capped the same way: after a restart
+ * or eviction a device is simply untrusted again and shares the email bucket.
+ */
+export class TrustedDevices {
+  private readonly emailByDevice = new Map<string, string>();
+
+  constructor(private readonly maxKeys = 10_000) {}
+
+  trust(deviceId: string, email: string): void {
+    this.emailByDevice.delete(deviceId);
+    this.emailByDevice.set(deviceId, email);
+    while (this.emailByDevice.size > this.maxKeys) {
+      const oldest = this.emailByDevice.keys().next().value;
+      if (oldest === undefined) break;
+      this.emailByDevice.delete(oldest);
+    }
+  }
+
+  isTrusted(deviceId: string | undefined, email: string): boolean {
+    return deviceId !== undefined && this.emailByDevice.get(deviceId) === email;
   }
 }
 

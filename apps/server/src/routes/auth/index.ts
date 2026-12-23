@@ -17,8 +17,8 @@ import { sendError } from '../../http/errors';
 import type { AppEnv } from '../../http/types';
 import { limitBody, noStore, parseBody } from './http';
 import { requireAuth, readCredential } from './middleware';
-import { clientIp, RATE_LIMITS, RateLimiter, sendRateLimited } from './rate-limit';
-import { clearSessionCookie, sameSiteOnly, setSessionCookie } from './security';
+import { clientIp, RATE_LIMITS, RateLimiter, sendRateLimited, TrustedDevices } from './rate-limit';
+import { clearSessionCookie, DEVICE_COOKIE, sameSiteOnly, setDeviceCookie, setSessionCookie } from './security';
 
 // Owner: lane A. Mounted at /api by app.ts. Routes (LLD 4):
 //   POST /auth/signup, /auth/login, /auth/logout; GET /auth/me
@@ -31,9 +31,18 @@ export function authRoutes(container: Container) {
   const limits = {
     login: new RateLimiter(RATE_LIMITS.login, container.clock),
     loginEmail: new RateLimiter(RATE_LIMITS.loginEmail, container.clock),
+    loginDevice: new RateLimiter(RATE_LIMITS.loginDevice, container.clock),
     signup: new RateLimiter(RATE_LIMITS.signup, container.clock),
   };
   const session = requireAuth(container, ['session']);
+  const devices = new TrustedDevices();
+  /** Keep (or start) trusting this browser for this email after a successful sign-in. */
+  const trustDevice = (c: Parameters<typeof setDeviceCookie>[0], email: string) => {
+    const current = getCookie(c, DEVICE_COOKIE);
+    const deviceId = current && devices.isTrusted(current, email) ? current : container.ids.token();
+    devices.trust(deviceId, email);
+    setDeviceCookie(c, deviceId, base);
+  };
 
   app.use('*', noStore());
   app.use('*', limitBody());
@@ -46,6 +55,7 @@ export function authRoutes(container: Container) {
     const result = await container.auth.signup(body.value);
     if (!result.ok) return sendError(c, result.error);
     setSessionCookie(c, result.value.sessionToken, base);
+    if (result.value.user.email) trustDevice(c, result.value.user.email);
     return c.json(AuthResponseSchema.parse({ user: result.value.user, profile: result.value.profile }), 201);
   });
 
@@ -54,11 +64,17 @@ export function authRoutes(container: Container) {
     if (!limit.ok) return sendRateLimited(c, limit.retryAfterSeconds);
     const body = await parseBody(c, LoginRequestSchema);
     if (!body.ok) return body.response;
-    const perEmail = limits.loginEmail.take(body.value.email);
+    // A browser that signed in to this email before has its own bucket, so
+    // strangers filling the shared one cannot lock the owner out.
+    const deviceId = getCookie(c, DEVICE_COOKIE);
+    const perEmail = devices.isTrusted(deviceId, body.value.email)
+      ? limits.loginDevice.take(`${body.value.email}\n${deviceId}`)
+      : limits.loginEmail.take(body.value.email);
     if (!perEmail.ok) return sendRateLimited(c, perEmail.retryAfterSeconds);
     const result = await container.auth.login(body.value);
     if (!result.ok) return sendError(c, result.error);
     setSessionCookie(c, result.value.sessionToken, base);
+    trustDevice(c, body.value.email);
     return c.json(AuthResponseSchema.parse({ user: result.value.user, profile: result.value.profile }), 200);
   });
 
