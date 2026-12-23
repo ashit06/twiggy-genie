@@ -124,7 +124,11 @@ curl -sS http://localhost:3000/healthz   # {"ok":true}
 curl -sS http://localhost:3000/readyz    # {"ok":true,"restaurants":120,"reason":null}
 ```
 
-Genie's chat needs an LLM key (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`); see [.env.example](.env.example). Everything else, including the MCP tools, works without one.
+Genie's chat needs an LLM key (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`); see [.env.example](.env.example). Everything else, including the MCP tools, works without one. `LLM_PROVIDER=mock` runs a deterministic rule-based stand-in (not an LLM, no network) for offline tries.
+
+The server runs the real domain services by default (`SERVICES=real`; the startup log says `real services`). `SERVICES=fake` swaps in the in-memory fakes, for tests and fast UI work only.
+
+Demo login: set `DEMO_EMAIL` and `DEMO_PASSWORD` before starting, and the server creates that account at boot (veg, peanut allergy, Bengaluru) with three past orders, so "my usual" works. It is idempotent and never changes an existing account.
 
 ### Development
 
