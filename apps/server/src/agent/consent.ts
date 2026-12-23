@@ -1,0 +1,62 @@
+// classifyConsent (LLD 8.2). Deterministic and strict: YES only when the
+// whole message is an affirmation. Anything longer, any question, any
+// condition ("yes but make it two") is OTHER and goes to the normal turn.
+// When unsure, do not order.
+
+export type Consent = 'YES' | 'NO' | 'OTHER';
+
+const YES_CORE = new Set([
+  'yes', 'yeah', 'yea', 'yep', 'yup', 'y', 'ya', 'yah', 'sure', 'ok', 'okay', 'okk', 'okey', 'k', 'confirm', 'confirmed',
+  'haan', 'han', 'ha', 'haa', 'haanji', 'ji', 'done', 'proceed', 'absolutely', 'definitely', 'theek', 'thik', 'chalo',
+  'perfect', 'lgtm', 'book', 'place', 'kar', 'karo', 'kardo', 'go', 'bhejo', 'bhej', 'affirmative', '👍',
+]);
+const YES_FILLER = new Set([
+  'please', 'pls', 'plz', 'ahead', 'it', 'the', 'order', 'do', 'de', 'dena', 'now', 'hai', 'bhai', 'sir', 'that', "that's",
+  'thats', 'fine', 'great', 'good', 'looks', 'sounds', 'right', 'correct', 'sahi', 'ji', 'yes', 'go', 'for', 'with', 'this',
+  'one', 'dijiye', 'kijiye', 'karo', 'kar', 'do', 'just', 'and', 'thanks', 'thank', 'you', 'boss', 'all', 'set', 'is',
+]);
+const NO_CORE = new Set([
+  'no', 'nope', 'nah', 'na', 'nahi', 'nahin', 'nai', 'cancel', "don't", 'dont', 'mat', 'ruko', 'wait', 'stop', 'chhodo',
+  'rehne', 'nevermind', 'never', 'abort', 'hold',
+]);
+const NO_FILLER = new Set([
+  'it', 'now', 'thanks', 'thank', 'you', 'karo', 'kar', 'do', 'please', 'pls', 'not', 'mind', 'skip', 'leave', 'that',
+  'this', 'order', 'the', 'bhai', 'abhi', 'on', 'yet', 'dena', 'de', 'chahiye', 'ji', 'sir', 'for', 'one', 'sec', 'second',
+]);
+
+/** Exact phrases that are YES even though one word alone would not decide it. */
+const YES_PHRASES = new Set(['go ahead', 'do it', 'order it', 'place it', 'place the order', 'place order', 'ha kar do', 'haan kar do', 'kar do', 'theek hai', 'thik hai', 'sounds good', 'looks good', 'go for it', 'send it', 'bhej do']);
+
+function tokens(text: string): string[] | null {
+  const t = text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[’]/g, "'")
+    .trim();
+  if (!t || t.length > 60) return null;
+  if (t.includes('?')) return null; // "yes?" is a question, not consent.
+  const cleaned = t.replace(/[.!,;:~]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+  const list = cleaned.split(' ');
+  if (list.length > 6) return null;
+  return list;
+}
+
+export function classifyConsent(text: string): Consent {
+  const list = tokens(text);
+  if (!list) return 'OTHER';
+  const joined = list.join(' ');
+  if (YES_PHRASES.has(joined)) return 'YES';
+  const isYes = list.some((w) => YES_CORE.has(w)) && list.every((w) => YES_CORE.has(w) || YES_FILLER.has(w)) && !list.some((w) => NO_CORE.has(w) || w === 'not' || w === 'but');
+  // Lone fillers that read as yes only with a core word: "it", "order" alone are not consent.
+  if (isYes) {
+    // "go" alone needs "ahead" or another yes word; "kar" alone needs "do".
+    const cores = list.filter((w) => YES_CORE.has(w));
+    const weakOnly = cores.every((w) => w === 'go' || w === 'kar' || w === 'place' || w === 'book' || w === 'bhej' || w === 'bhejo' || w === 'karo');
+    if (!weakOnly) return 'YES';
+    if (/\b(go ahead|kar do|karo|place (it|the order|order)|book it|bhej do|bhejo)\b/.test(joined)) return 'YES';
+    return 'OTHER';
+  }
+  const isNo = list.some((w) => NO_CORE.has(w)) && list.every((w) => NO_CORE.has(w) || NO_FILLER.has(w));
+  return isNo ? 'NO' : 'OTHER';
+}
