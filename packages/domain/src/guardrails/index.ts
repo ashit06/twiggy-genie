@@ -6,9 +6,23 @@ import { assertDishAllowed, blockedReasons, checkDeliveryArea, isDietAllowed } f
 // function here is pure and synchronous; the service object just groups them
 // behind the contract interface for the container.
 
-export { cleanWord, nameMentions, normaliseAllergens, normaliseCity, normaliseDiet, notVerifiable } from './normalise';
+export {
+  checkAllergenList,
+  cleanWord,
+  findAllergenMentions,
+  lookupAllergenTerm,
+  MAX_ALLERGEN_CHARS,
+  MAX_ALLERGEN_ENTRIES,
+  nameMentions,
+  normaliseAllergens,
+  normaliseCity,
+  normaliseDiet,
+  notVerifiable,
+  type AllergenMention,
+  type AllergenTermMatch,
+} from './normalise';
 export { isGroupProfile, mergeGroupProfile, strictestDiet } from './group';
-export { ALLERGEN_LABEL, assertDishAllowed, blockedReasons, checkDeliveryArea, isDietAllowed } from './rules';
+export { ALLERGEN_LABEL, assertDishAllowed, compileExclusions, exclusionsFor, blockedReasons, checkDeliveryArea, isDietAllowed } from './rules';
 
 export function createGuardrailService(): GuardrailService {
   return {
