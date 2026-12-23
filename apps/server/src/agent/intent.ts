@@ -233,6 +233,7 @@ export function detectLoosen(t: string): boolean {
 export function extractStricterDiet(t: string): Intent['stricter_diet'] {
   if (/\bjain\b/.test(t)) return 'jain';
   if (/\b(pure veg|only veg|veg only|strictly veg|vegetarian|veg khana|shakahari|no meat|no chicken|no non[\s-]?veg)\b/.test(t)) return 'veg';
+  if (/(?<!non[\s-]?)\bveg\b/.test(t) && !/\bnon[\s-]?veg\b/.test(t)) return 'veg';
   if (/\beggetarian\b|\beggitarian\b/.test(t)) return 'eggetarian';
   return null;
 }
@@ -242,7 +243,7 @@ function extractCuisine(t: string): Cuisine | null {
   return null;
 }
 
-function extractDish(t: string, cuisine: Cuisine | null): string | null {
+function extractDish(t: string, cuisine: string | null): string | null {
   const hits: string[] = [];
   let rest = ` ${t} `;
   for (const w of DISH_WORDS) {

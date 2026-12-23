@@ -17,7 +17,7 @@ export type V4GenerateResult = Awaited<ReturnType<V4['doGenerate']>>;
 export type V4StreamPart = Awaited<ReturnType<V4['doStream']>>['stream'] extends ReadableStream<infer P> ? P : never;
 type Content = V4GenerateResult['content'][number];
 
-interface ToolStep {
+export interface ToolStep {
   name: string;
   input: Record<string, unknown>;
   output: Record<string, unknown>;
@@ -28,7 +28,7 @@ const usage = (prompt: string, out: string): V4GenerateResult['usage'] => ({
   outputTokens: { total: Math.ceil(out.length / 4), text: Math.ceil(out.length / 4), reasoning: undefined },
 });
 
-function textOfPrompt(options: V4CallOptions): { system: string; lastUser: string; steps: ToolStep[]; all: string } {
+export function readPrompt(options: V4CallOptions): { system: string; lastUser: string; steps: ToolStep[]; all: string } {
   let system = '';
   let lastUserIndex = -1;
   options.prompt.forEach((m, i) => {
@@ -134,7 +134,7 @@ function swapCandidate(menu: Record<string, unknown>, excludeId: string | undefi
 }
 
 export function decideMockAction(options: V4CallOptions): Action {
-  const { system, lastUser, steps } = textOfPrompt(options);
+  const { system, lastUser, steps } = readPrompt(options);
   const ctx = parseTurnContext(system);
   const intent = ctx?.intent ?? parseIntentRules(lastUser);
   const last = steps[steps.length - 1];
@@ -247,7 +247,7 @@ export function decideMockAction(options: V4CallOptions): Action {
 }
 
 function extractionAnswer(options: V4CallOptions): string {
-  const { all, lastUser } = textOfPrompt(options);
+  const { all, lastUser } = readPrompt(options);
   const raw = lastUser || all;
   const m = /<message>\n?([\s\S]*?)\n?<\/message>/.exec(raw);
   return JSON.stringify(parseIntentRules(m?.[1] ?? raw));
