@@ -13,7 +13,7 @@ import type { AppEnv } from '../../http/types';
 import { createGenie, type Emit, type Genie } from '../../agent';
 import { requireAuth } from '../auth/middleware';
 
-// Owner: lane E. Mounted at /api. POST /chat and POST /chat/confirm stream
+// Owner: lane E (eval bearer tokens: integrator). Mounted at /api. POST /chat and POST /chat/confirm stream
 // NDJSON ChatStreamEvents (LLD 8.5): `start` first, `done` last. The user is
 // always the session's user; another user's conversation id is a 404.
 
@@ -61,10 +61,18 @@ function streamTurn(run: (emit: Emit) => Promise<void>, conversationId: string):
   });
 }
 
+/** Token kinds accepted by /api/chat and /api/chat/confirm. */
+export const CHAT_TOKEN_KINDS = ['session', 'eval'] as const;
+
 export function chatRoutes(container: Container, genie: Genie = createGenie(container)) {
   const app = new Hono<AppEnv>();
-  app.use('/chat', requireAuth(container, ['session']));
-  app.use('/chat/*', requireAuth(container, ['session']));
+  // A browser session (cookie or bearer), or an eval token as a bearer: the
+  // eval runner drives Genie over HTTP with /api/eval/token users. The cookie
+  // still only ever carries a session token (requireAuth); MCP and internal
+  // tokens are refused here.
+  const chatAuth = requireAuth(container, CHAT_TOKEN_KINDS);
+  app.use('/chat', chatAuth);
+  app.use('/chat/*', chatAuth);
 
   app.post('/chat', async (c) => {
     const parsed = ChatRequestSchema.safeParse(await readJson(c));

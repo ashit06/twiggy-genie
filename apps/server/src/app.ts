@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Hono, type ErrorHandler, type NotFoundHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { DATASET, type ReadyResponse } from '@twiggy/contracts';
+import { DATASET, domainError, type IdGenerator, type ReadyResponse } from '@twiggy/contracts';
 import { catalogCounts } from '@twiggy/db';
 import type { Container } from './container';
-import { sendCode } from './http/errors';
+import { sendCode, sendError } from './http/errors';
 import { mountIsolated } from './http/mount';
 import type { AppEnv } from './http/types';
 import { authRoutes } from './routes/auth';
@@ -31,14 +32,38 @@ export const ROUTE_MODULES = [
   { name: 'mcp', base: '/mcp', prefixes: ['/mcp'], factory: mcpRoutes },
 ] as const;
 
-const apiNotFound: NotFoundHandler<AppEnv> = (c) => sendCode(c, 'NOT_FOUND', 'No such API route.');
-const onError: ErrorHandler<AppEnv> = (error, c) => {
-  console.error('[server] unhandled error', error instanceof Error ? error.message : error);
-  return sendCode(c, 'INTERNAL', 'Something went wrong.');
-};
+/** Largest request body any route accepts (B.md item 8). Auth routes keep their own 16 KiB cap. */
+export const MAX_BODY_BYTES = 64 * 1024;
 
-export function createApp(container: Container) {
+const apiNotFound: NotFoundHandler<AppEnv> = (c) => sendCode(c, 'NOT_FOUND', 'No such API route.');
+
+/**
+ * Unhandled errors: the client gets INTERNAL with a reference id; the log gets
+ * that id and the error class only. Never error.message: a driver message can
+ * hold the failed query and its parameters, i.e. user data (A.md).
+ */
+export function internalErrorHandler(ids: IdGenerator, log: (line: string) => void = (l) => console.error(l)): ErrorHandler<AppEnv> {
+  return (error, c) => {
+    const reference = ids.id('call');
+    const kind = error instanceof Error ? error.constructor.name || error.name : typeof error;
+    log(`[server] unhandled error ${kind} reference=${reference} ${c.req.method}`);
+    return sendError(c, domainError('INTERNAL', 'Something went wrong.', { details: { reference } }));
+  };
+}
+
+export function createApp(container: Container, opts: { log?: (line: string) => void } = {}) {
   const app = new Hono<AppEnv>();
+  const onError = internalErrorHandler(container.ids, opts.log);
+
+  // One body cap for every route, in the shared error shape (no new error code:
+  // 400 VALIDATION_ERROR, as lane A's own 16 KiB cap answers).
+  app.use(
+    '*',
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: (c) => sendCode(c, 'VALIDATION_ERROR', `Request body is larger than ${MAX_BODY_BYTES / 1024} KB.`),
+    }),
+  );
 
   app.get('/healthz', (c) => c.json({ ok: true as const }));
 
@@ -62,7 +87,11 @@ export function createApp(container: Container) {
     mountIsolated(app, m.base, m.prefixes, m.factory(container), { notFound: apiNotFound, onError });
   }
 
+  app.all('/api', apiNotFound);
   app.all('/api/*', apiNotFound);
+  // MCP clients probe OAuth discovery after a 401 (D.md request 2). We have no
+  // OAuth server, so answer JSON 404 here, never the SPA's index.html.
+  app.all('/.well-known/*', (c) => sendCode(c, 'NOT_FOUND', 'No such resource.'));
 
   const webDist = container.config.webDist;
   if (webDist && existsSync(join(webDist, 'index.html'))) {

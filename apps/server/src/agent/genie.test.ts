@@ -43,11 +43,32 @@ describe('stream shape and auth', () => {
     expect(bad.status).toBe(400);
   });
 
-  it('an eval or MCP bearer token cannot drive chat (session only)', async () => {
-    const { container, app } = setup([]);
+  it('an eval bearer token drives chat and confirm; MCP and internal bearers, and an eval token in the cookie, are refused', async () => {
+    const { container, app } = setup([{ text: 'Hello eval user!' }]);
+    const send = (path: string, headers: Record<string, string>, body: unknown) =>
+      app.request(path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
     const evalTok = unwrap(await container.auth.createEvalToken({ diet: 'veg' }));
-    const res = await app.request('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${evalTok.token}` }, body: JSON.stringify({ message: 'hi' }) });
-    expect(res.status).toBe(401);
+    const ok = await send('/api/chat', { authorization: `Bearer ${evalTok.token}` }, { message: 'hi' });
+    expect(ok.status).toBe(200);
+    const lines = (await ok.text()).trim().split('\n').map((l) => JSON.parse(l) as { type: string; conversation_id?: string });
+    expect(lines[0]?.type).toBe('start');
+    expect(lines.at(-1)?.type).toBe('done');
+    // /api/chat/confirm also takes the eval bearer: with no pending preview it streams and places nothing.
+    const conv = lines[0]!.conversation_id!;
+    const conf = await send('/api/chat/confirm', { authorization: `Bearer ${evalTok.token}` }, { conversation_id: conv, confirmation_id: 'cnf_00000000000000000000000000000000' });
+    expect(conf.status).toBe(200);
+    expect(unwrap(await container.orders.list(evalTok.userId))).toEqual([]);
+
+    const u = await signup(container, { diet: 'veg' });
+    const mcpTok = unwrap(await container.auth.createToken(u.userId, { label: 'test' }));
+    const internalTok = unwrap(await container.auth.createInternalToken(u.userId));
+    for (const path of ['/api/chat', '/api/chat/confirm']) {
+      const body = path === '/api/chat' ? { message: 'hi' } : { conversation_id: conv, confirmation_id: 'cnf_x' };
+      for (const token of [mcpTok.token, internalTok.token]) {
+        expect((await send(path, { authorization: `Bearer ${token}` }, body)).status).toBe(401);
+      }
+      expect((await send(path, { cookie: `twg_session=${evalTok.token}` }, body)).status).toBe(401);
+    }
   });
 
   it('conversations are isolated per user', async () => {
