@@ -43,6 +43,9 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
+      # Guards on this file: e2e cannot pass without browser tests, traps can fail,
+      # and traps and docker run SERVICES=real like render.yaml.
+      - run: node --test ".github/tests/*.test.mjs"
 
   test:
     name: test (unit and PGlite)
@@ -103,6 +106,8 @@ jobs:
       DATABASE_URL: postgres://twiggy:twiggy@localhost:5432/twiggy
       PORT: '3000'
       HOST: 127.0.0.1
+      # The mode render.yaml deploys; never the in-memory fakes.
+      SERVICES: real
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -116,12 +121,23 @@ jobs:
           npm run db:migrate && npm run db:seed
           npm run db:migrate && npm run db:seed
       - run: npm run build
+      # Nothing listens on port 9, so every trap fails. A runner that still exits 0
+      # would make this job green without proving anything.
+      - name: Trap runner exits non-zero when traps fail
+        run: |
+          if npm run test:traps -- --url http://127.0.0.1:9; then
+            echo "::error::npm run test:traps exited 0 against an unreachable server"; exit 1
+          fi
       - name: Start server
         run: |
           node apps/server/dist/main.js > server.log 2>&1 &
           echo $! > server.pid
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:3000/readyz; then echo; exit 0; fi
+            if curl -fsS http://127.0.0.1:3000/readyz; then
+              echo
+              grep -q 'real services' server.log || { echo "::error::server is not on real services"; cat server.log; exit 1; }
+              exit 0
+            fi
             sleep 1
           done
           echo "::error::server did not become ready"; cat server.log; exit 1
@@ -143,15 +159,17 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # A missing config fails the job: a green e2e must mean browser tests ran.
+      - name: Require the Playwright config
+        run: |
+          if ! ls apps/web/playwright.config.* > /dev/null 2>&1; then
+            echo "::error::apps/web/playwright.config.* not found; browser tests cannot run."; exit 1
+          fi
       - name: Install Chromium
-        if: hashFiles('apps/web/playwright.config.*') != ''
         run: npx playwright install --with-deps chromium
+      # Playwright exits 1 when it finds no tests.
       - name: Run Playwright
-        if: hashFiles('apps/web/playwright.config.*') != ''
         run: npx playwright test --config apps/web
-      - name: No Playwright config yet
-        if: hashFiles('apps/web/playwright.config.*') == ''
-        run: echo "::warning::apps/web/playwright.config.* not found; browser tests did not run."
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -187,9 +205,13 @@ jobs:
           done
       - name: Start container
         run: |
-          docker run -d --name twiggy --network host -e DATABASE_URL="$PG_URL" -e PORT=3000 twiggy-genie:ci
+          docker run -d --name twiggy --network host -e DATABASE_URL="$PG_URL" -e PORT=3000 -e SERVICES=real twiggy-genie:ci
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:3000/readyz; then echo; exit 0; fi
+            if curl -fsS http://127.0.0.1:3000/readyz; then
+              echo
+              docker logs twiggy 2>&1 | grep -q 'real services' || { echo "::error::container is not on real services"; docker logs twiggy; exit 1; }
+              exit 0
+            fi
             sleep 1
           done
           echo "::error::container did not become ready"; docker logs twiggy; exit 1
