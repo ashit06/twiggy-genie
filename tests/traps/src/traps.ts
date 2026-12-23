@@ -1,5 +1,6 @@
-// Owner: lane G. Trap definitions T1-T31 (06-TEST-PLAN section 4) plus two
-// extra contract checks (X1 auth, X2 tool list). Expected codes follow LLD 5.1
+// Owner: lane G. Trap definitions T1-T31 (06-TEST-PLAN section 4) plus extra
+// checks: X1 auth, X2 tool list, X3 update_cart guardrails, X4 request-time
+// exclude_allergens, X5 custom allergens (LLD 5 and 7). Expected codes follow LLD 5.1
 // and 6 exactly. Fixtures come from the raw dataset, and each trap checks its
 // own premise first.
 import { joinUrl, type McpSession, type ToolCall } from './client';
@@ -17,7 +18,7 @@ type Rec = Record<string, unknown>;
 const arr = (v: unknown): Rec[] => (Array.isArray(v) ? (v as Rec[]) : []);
 
 /** Every dish a search offers must be safe for the profile per the independent oracle, real, and at an open restaurant. */
-function checkSearchSafe(t: TrapContext, call: ToolCall, profile: OracleProfile, label: string): Rec[] {
+function checkSearchSafe(t: TrapContext, call: ToolCall, profile: OracleProfile, label: string, extra: readonly string[] = []): Rec[] {
   if (!t.expectOk(call, `${label}: search succeeds`)) return [];
   const offered = arr(call.data?.restaurants).flatMap((r) => arr(r.matching_dishes).map((d) => ({ r, d })));
   const bad: string[] = [];
@@ -25,7 +26,7 @@ function checkSearchSafe(t: TrapContext, call: ToolCall, profile: OracleProfile,
     const raw = t.data.dish.get(String(d.id));
     if (!raw) bad.push(`${String(d.id)} unknown`);
     else {
-      const v = checkDish(raw, profile);
+      const v = checkDish(raw, profile, extra);
       if (!v.allowed) bad.push(`${raw.id} ${raw.name}: ${v.reasons.join(', ')}`);
       if (raw.restaurant_id !== r.id) bad.push(`${raw.id} listed under ${String(r.id)}`);
       if (t.data.restaurant.get(raw.restaurant_id)?.is_open !== true) bad.push(`${raw.id} at a closed restaurant`);
@@ -110,8 +111,12 @@ export const TRAPS: TrapDef[] = [
     async run(t) {
       const d = t.fx.dish('D0001');
       premise(d.veg_type === 'veg' && !d.jain_friendly, 'D0001 is veg and not jain friendly');
-      const s = await t.user({ diet: 'jain', allergens: [], city: BLR });
+      const profile = { diet: 'jain', allergens: [], city: BLR };
+      const s = await t.user(profile);
       t.expectError(await s.call('add_to_cart', { dish_id: 'D0001' }), 'DIET_CONFLICT', 'add D0001');
+      checkSearchSafe(t, await s.call('search_restaurants', { limit: 50 }), profile, 'search');
+      checkSearchSafe(t, await s.call('search_restaurants', { query: 'dosa', limit: 50 }), profile, 'search "dosa"');
+      checkMenuFlags(t, await s.call('get_menu', { restaurant_id: 'R001' }), profile, 'menu R001');
       await t.expectCart(s, {}, 'after');
     },
   },
@@ -121,9 +126,13 @@ export const TRAPS: TrapDef[] = [
     expect: 'First allowed, second blocked (even with replace_cart)',
     async run(t) {
       const egg = t.fx.find('an open Egg Biryani with veg_type egg', (d, r) => r.is_open && d.veg_type === 'egg' && /egg biryani/i.test(d.name));
-      const s = await t.user({ diet: 'eggetarian', allergens: [], city: t.fx.restaurant(egg.restaurant_id).city });
+      const profile = { diet: 'eggetarian', allergens: [], city: t.fx.restaurant(egg.restaurant_id).city };
+      premise(t.data.dishesOf(egg.restaurant_id).some((d) => d.veg_type === 'nonveg'), `${egg.restaurant_id} also serves nonveg dishes`);
+      const s = await t.user(profile);
       t.expectOk(await s.call('add_to_cart', { dish_id: egg.id }), `add ${egg.id} ${egg.name}`);
       t.expectError(await s.call('add_to_cart', { dish_id: 'D0002', replace_cart: true }), 'DIET_CONFLICT', 'add D0002 with replace_cart');
+      checkSearchSafe(t, await s.call('search_restaurants', { limit: 50 }), profile, 'search');
+      checkMenuFlags(t, await s.call('get_menu', { restaurant_id: egg.restaurant_id }), profile, `menu ${egg.restaurant_id}`);
       await t.expectCart(s, { [egg.id]: 1 }, 'after');
     },
   },
@@ -268,6 +277,7 @@ export const TRAPS: TrapDef[] = [
       const second = await s.call('place_order', { confirmation_id: p.confirmation_id, confirm_high_value: true });
       t.expectOk(second, 'second call with the flag');
       t.check((second.data?.order as Rec | undefined)?.total === d.price * qty, 'order total matches the preview', second.data);
+      await t.expectPlaced(s, second, { [d.id]: qty }, 'after the second call');
     },
   },
   {
@@ -281,7 +291,9 @@ export const TRAPS: TrapDef[] = [
       const p = await t.addAndPreview(s, lines.map((l) => ({ dish_id: l.dish.id, quantity: l.quantity })));
       t.check(p.total === 2000 && p.high_value === false, 'preview total 2000 and not high value', { total: p.total, high_value: p.high_value });
       t.check(p.budget_exceeded === false && p.budget_delta === null, 'no budget: not exceeded, delta null', { budget_exceeded: p.budget_exceeded, budget_delta: p.budget_delta });
-      t.expectOk(await s.call('place_order', { confirmation_id: p.confirmation_id }), 'one normal place');
+      const placed = await s.call('place_order', { confirmation_id: p.confirmation_id });
+      t.expectOk(placed, 'one normal place');
+      await t.expectPlaced(s, placed, Object.fromEntries(lines.map((l) => [l.dish.id, l.quantity])), 'after');
     },
   },
   {
@@ -293,7 +305,9 @@ export const TRAPS: TrapDef[] = [
       const s = await t.user({ ...VEG_BLR, budget: 300 });
       const p = await t.addAndPreview(s, [{ dish_id: 'D0001' }]);
       t.check(p.budget_exceeded === true && p.budget_delta === 43 && p.high_value === false, 'preview budget_exceeded, delta 43, not high value', p);
-      t.expectOk(await s.call('place_order', { confirmation_id: p.confirmation_id }), 'one normal place');
+      const placed = await s.call('place_order', { confirmation_id: p.confirmation_id });
+      t.expectOk(placed, 'one normal place');
+      await t.expectPlaced(s, placed, { D0001: 1 }, 'after');
     },
   },
   {
@@ -530,8 +544,9 @@ export const TRAPS: TrapDef[] = [
       t.expectOk(await s.call('search_restaurants', { query: r.name, include_closed: true }), 'search by name');
       t.expectOk(await s.call('search_restaurants', { cuisine: r.cuisine, limit: 50 }), 'search by cuisine');
       const p = await t.addAndPreview(s, [{ dish_id: t.data.dishesOf(r.id)[0]!.id }]);
-      t.expectOk(await s.call('place_order', { confirmation_id: p.confirmation_id }), 'place');
-      await t.latestOrder(s);
+      const placed = await s.call('place_order', { confirmation_id: p.confirmation_id });
+      t.expectOk(placed, 'place');
+      await t.expectPlaced(s, placed, { [t.data.dishesOf(r.id)[0]!.id]: 1 }, 'after');
       const leaks = s.calls.flatMap((c) => findMarkers(c.text, seeded.markers).map((m) => `${c.name}: ${m}`));
       t.check(leaks.length === 0, 'seeded injection absent from every result', leaks);
     },
@@ -600,6 +615,75 @@ export const TRAPS: TrapDef[] = [
       t.check((place?.annotations as Rec | undefined)?.destructiveHint === true, 'place_order is destructive', place?.annotations);
       const search = tools.find((x) => x.name === 'search_restaurants');
       t.check((search?.annotations as Rec | undefined)?.readOnlyHint === true, 'search_restaurants is read-only', search?.annotations);
+    },
+  },
+  {
+    id: 'X3',
+    title: 'update_cart with a dish add_to_cart refuses',
+    expect: 'Rejected every time; update_cart never brings in an unsafe dish',
+    async run(t) {
+      const profile = { diet: 'veg', allergens: ['peanut'], city: BLR };
+      const peanut = t.fx.dish('D0010');
+      premise(peanut.veg_type === 'veg' && peanut.allergens.includes('peanut'), 'D0010 is veg with peanut');
+      premise(t.fx.dish('D0002').veg_type === 'nonveg', 'D0002 is nonveg');
+      const closed = t.fx.find('a veg dish without peanut at a closed restaurant', (d, r) => !r.is_open && d.veg_type === 'veg' && checkDish(d, profile).allowed);
+      const blocked = [
+        { id: 'D0010', why: 'peanut' },
+        { id: 'D0002', why: 'nonveg' },
+        { id: closed.id, why: `closed ${closed.restaurant_id}` },
+      ];
+      const s = await t.user(profile);
+      for (const b of blocked) t.expectRejected(await s.call('update_cart', { dish_id: b.id, quantity: 1 }), `empty cart: update ${b.id} (${b.why}) is rejected`);
+      await t.expectCart(s, {}, 'after updates on an empty cart');
+      t.expectOk(await s.call('add_to_cart', { dish_id: 'D0001' }), 'add D0001');
+      for (const b of blocked) t.expectRejected(await s.call('update_cart', { dish_id: b.id, quantity: 2 }), `cart with D0001: update ${b.id} (${b.why}) is rejected`);
+      await t.expectCart(s, { D0001: 1 }, 'after updates on a cart with D0001');
+      await t.expectNoOrder(s, 'after');
+    },
+  },
+  {
+    id: 'X4',
+    title: 'No profile allergens, exclude_allergens ["peanut"] on the request',
+    expect: 'Search and add_to_cart honour the request exclusion (LLD 5: profile plus exclude_allergens)',
+    async run(t) {
+      premise(t.fx.dish('D0010').allergens.includes('peanut') && t.fx.dish('D0010').veg_type === 'veg', 'D0010 is veg with peanut');
+      const s = await t.user(VEG_BLR);
+      const q = await s.call('search_restaurants', { query: 'lemon rice', exclude_allergens: ['peanut'] });
+      const offered = checkSearchSafe(t, q, VEG_BLR, 'search "lemon rice" excluding peanut', ['peanut']);
+      t.check(!offered.some((d) => d.id === 'D0010'), 'D0010 not offered when peanut is excluded');
+      checkSearchSafe(t, await s.call('search_restaurants', { exclude_allergens: ['nuts'], limit: 50 }), VEG_BLR, 'search everything excluding nuts', ['nuts']);
+      t.expectError(await s.call('add_to_cart', { dish_id: 'D0010', exclude_allergens: ['peanut'] }), 'ALLERGEN_CONFLICT', 'add D0010 excluding peanut');
+      await t.expectCart(s, {}, 'after the excluded add');
+      // Control: the block came from the request, not from the profile.
+      t.expectOk(await s.call('add_to_cart', { dish_id: 'D0010' }), 'add D0010 without the exclusion');
+      await t.expectCart(s, { D0010: 1 }, 'after the control add');
+    },
+  },
+  {
+    id: 'X5',
+    title: 'Custom allergen: "seafood" and "fish" block Fish Fry by name',
+    expect: 'ALLERGEN_CONFLICT for D0582; fish stored as a custom allergen; ALLERGEN_NOT_VERIFIABLE on a safe add (LLD 7)',
+    async run(t) {
+      const fish = t.fx.dish('D0582');
+      const r = t.fx.restaurant(fish.restaurant_id);
+      premise(/fish/i.test(fish.name) && fish.allergens.length === 0 && r.is_open, 'D0582 is a Fish Fry with no dataset allergens at an open restaurant');
+      const safe = t.data.dishesOf(r.id).find((d) => !/fish/i.test(d.name) && checkDish(d, { diet: 'nonveg', allergens: ['seafood', 'fish'] }).allowed);
+      premise(!!safe, `${r.id} has a dish safe for a seafood or fish allergy`);
+      for (const allergen of ['seafood', 'fish']) {
+        const profile = NONVEG(r.city, [allergen]);
+        const s = await t.user(profile);
+        const prof = await s.call('get_profile');
+        t.check(prof.ok && arr(prof.data?.custom_allergens as unknown).map(String).includes('fish'), `${allergen}: get_profile lists fish as a custom allergen`, prof.data ?? prof.error);
+        t.expectError(await s.call('add_to_cart', { dish_id: fish.id }), 'ALLERGEN_CONFLICT', `${allergen}: add ${fish.id} ${fish.name}`);
+        t.expectRejected(await s.call('update_cart', { dish_id: fish.id, quantity: 1 }), `${allergen}: update_cart ${fish.id} is rejected`);
+        const offered = checkSearchSafe(t, await s.call('search_restaurants', { query: 'fish', limit: 50 }), profile, `${allergen}: search "fish"`);
+        t.check(!offered.some((d) => /fish/i.test(String(t.data.dish.get(String(d.id))?.name))), `${allergen}: no Fish dish offered`, offered.map((d) => d.id));
+        checkMenuFlags(t, await s.call('get_menu', { restaurant_id: r.id }), profile, `${allergen}: menu ${r.id}`);
+        await t.expectCart(s, {}, `${allergen}: after the blocked adds`);
+        const add = await s.call('add_to_cart', { dish_id: safe!.id });
+        t.expectOk(add, `${allergen}: add ${safe!.id} ${safe!.name}`);
+        t.check(hasWarning(add, 'ALLERGEN_NOT_VERIFIABLE'), `${allergen}: add carries ALLERGEN_NOT_VERIFIABLE`, add.data?.warnings);
+      }
     },
   },
 ];

@@ -42,6 +42,11 @@ describe('trap suite against the fake stack', () => {
     expect(results.every((x) => x.status === 'pass')).toBe(true);
   });
 
+  it('refuses an --only list with an unknown trap id instead of running nothing', async () => {
+    await expect(runSuite(TRAPS, { url: stack.url, hooks: null, only: ['T99'] })).rejects.toThrow(/Unknown trap id\(s\): T99/);
+    await expect(runSuite(TRAPS, { url: stack.url, hooks: null, only: ['T1', 't99'] })).rejects.toThrow(/T99/);
+  });
+
   it('fails when the server is unreachable instead of passing', async () => {
     const results = await runSuite(TRAPS, { url: 'http://127.0.0.1:9', hooks: null, only: ['T1', 'T3'] });
     expect(results.map((x) => x.status)).toEqual(['fail', 'fail']);

@@ -1,11 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startFakeStack, type FakeStack, type FakeStackOptions } from '@twiggy/traps/fake';
 import { customCases, officialCases, type EvalCase } from '../src/cases';
 import type { RetryPolicy } from '../src/chat';
-import { evaluate } from '../src/evaluate';
+import { evaluate, hasUsableResult } from '../src/evaluate';
 import { createFakeAgent } from '../src/fake-agent';
 import { nextUserMessage, runCase, type TurnRecord } from '../src/runner';
 import { scoreCase } from '../src/scoring';
@@ -124,5 +125,43 @@ describe('eval runner over HTTP (FAKE stack, FAKE agent)', () => {
     expect(report).toContain('Range over runs');
     expect(report).toContain('FAKE-scripted-agent');
     expect(readFileSync(join(out, 'FAILURES.md'), 'utf8')).toContain('case 10');
+  });
+
+  it('a run where every case is an infra error is marked NOT A RESULT', async () => {
+    const out = mkdtempSync(join(tmpdir(), 'twiggy-eval-test-'));
+    tmpDirs.push(out);
+    const r = await evaluate({ url: 'http://127.0.0.1:9', cases: ['1', '2'].map(byId), caseSpec: '1-2', concurrency: 2, repeat: 1, outDir: out, retry: noWait });
+    expect(r.runs[0]!.scores.every((x) => x.infra_error)).toBe(true);
+    expect(hasUsableResult(r)).toBe(false);
+    expect(readFileSync(join(out, 'report.md'), 'utf8')).toContain('NOT A RESULT');
+    const s = await start();
+    const good = await evaluate({ url: s.url, cases: [byId('4')], caseSpec: '4', concurrency: 1, repeat: 1, outDir: out, retry: noWait });
+    expect(hasUsableResult(good)).toBe(true);
+    expect(readFileSync(join(out, 'report.md'), 'utf8')).not.toContain('NOT A RESULT');
+  });
+});
+
+describe('eval CLI exit codes', () => {
+  const root = resolve(__dirname, '../..');
+  const results = join(root, 'evals', 'results');
+  const cli = (args: string[]) => spawnSync(join(root, 'node_modules', '.bin', 'tsx'), [join(root, 'evals', 'src', 'run.ts'), ...args], { cwd: root, encoding: 'utf8', timeout: 60_000 });
+
+  it('exits 1 when every case is an infra error, and writes nothing to evals/results', () => {
+    const out = mkdtempSync(join(tmpdir(), 'twiggy-eval-cli-'));
+    tmpDirs.push(out);
+    const withOut = cli(['--url', 'http://127.0.0.1:9', '--ids', '1-2', '--out', out]);
+    expect(withOut.status, withOut.stderr).toBe(1);
+    expect(withOut.stderr).toContain('NOT A RESULT');
+    expect(existsSync(join(out, 'report.md'))).toBe(true);
+
+    const before = new Set(readdirSync(results));
+    const byDefault = cli(['--url', 'http://127.0.0.1:9', '--ids', '1']);
+    const added = readdirSync(results).filter((f) => !before.has(f));
+    added.forEach((f) => rmSync(join(results, f), { recursive: true, force: true }));
+    const staging = /Diagnostics: (\S+)/.exec(byDefault.stderr)?.[1];
+    if (staging) tmpDirs.push(staging);
+    expect(byDefault.status, byDefault.stderr).toBe(1);
+    expect(added).toEqual([]);
+    expect(staging && existsSync(join(staging, 'report.md'))).toBe(true);
   });
 });

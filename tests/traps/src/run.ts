@@ -3,7 +3,8 @@
 //   npm run test:traps -- --url https://your-app.example        remote: local-only traps are skipped
 //   npm run test:traps -- --fake                                 in-process FAKE stack with local hooks
 //   npm run test:traps -- --fake --unsafe allergen               prove the suite catches a broken guard
-// Exit code 1 when any trap fails. Skips are listed, never counted as passes.
+// Exit code 1 when any trap fails; 2 on a crash or an unknown --only id. Skips are
+// listed, never counted as passes.
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';

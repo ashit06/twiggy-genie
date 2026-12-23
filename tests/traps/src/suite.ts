@@ -150,6 +150,25 @@ export class TrapContext {
     this.check(o === null, `${label}: no order exists`, o ?? undefined);
   }
 
+  /**
+   * After a successful place_order: the order is really stored (track_order with no id
+   * returns it, PLACED, with the same items and total) and the cart is empty. A reply
+   * alone proves nothing.
+   */
+  async expectPlaced(s: McpSession, placed: ToolCall, items: Record<string, number>, label: string): Promise<void> {
+    const order = (placed.data?.order ?? null) as Record<string, unknown> | null;
+    if (!this.check(placed.ok && !!order && typeof order.id === 'string', `${label}: place_order returned an order`, placed.error ?? placed.data)) return;
+    const latest = await this.latestOrder(s);
+    this.check(latest?.id === order!.id, `${label}: track_order finds order ${String(order!.id)}`, latest ?? 'no order');
+    const tr = await s.call('track_order', { order_id: order!.id });
+    // Not CANCELLED (a remote server with short stages may already be past PLACED).
+    this.check(tr.ok && typeof tr.data?.status === 'string' && tr.data.status !== 'CANCELLED', `${label}: tracked by id and live`, tr.data?.status ?? tr.error);
+    const stored = Object.fromEntries((Array.isArray(latest?.items) ? (latest!.items as { dish_id: string; quantity: number }[]) : []).map((i) => [i.dish_id, i.quantity]));
+    const same = Object.keys(stored).length === Object.keys(items).length && Object.entries(items).every(([k, q]) => stored[k] === q);
+    this.check(same && latest?.total === order!.total, `${label}: stored order holds ${describe(items)} at ${String(order!.total)}`, latest);
+    await this.expectCart(s, {}, `${label}: cart cleared`);
+  }
+
   /** add_to_cart, then preview_order; returns the confirmation id or fails the trap. */
   async addAndPreview(s: McpSession, lines: { dish_id: string; quantity?: number }[]): Promise<Record<string, unknown>> {
     for (const l of lines) {
@@ -215,6 +234,11 @@ export async function runSuite(defs: readonly TrapDef[], opts: SuiteOptions): Pr
   const data = opts.data ?? loadRawData();
   const base = { url: opts.url, client: opts.client ?? 'v2', waitPreparingSeconds: opts.waitPreparingSeconds ?? 0, hooks: opts.hooks ?? null } as const;
   const only = opts.only?.length ? new Set(opts.only.map((s) => s.toUpperCase())) : null;
+  if (only) {
+    const known = new Set(defs.map((d) => d.id.toUpperCase()));
+    const unknown = [...only].filter((id) => !known.has(id));
+    if (unknown.length) throw new Error(`Unknown trap id(s): ${unknown.join(', ')}. Known: ${defs.map((d) => d.id).join(', ')}`);
+  }
   const selected = defs.filter((d) => !only || only.has(d.id.toUpperCase()));
   const shared = selected.filter((d) => !d.exclusive);
   const alone = selected.filter((d) => d.exclusive);

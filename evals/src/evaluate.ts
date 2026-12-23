@@ -30,6 +30,11 @@ export interface EvaluateResult {
   runs: { summary: RunSummary; scores: CaseScore[]; traces: CaseTrace[] }[];
 }
 
+/** False when every case of every run was an infra error: nothing about the agent was measured. */
+export function hasUsableResult(result: Pick<EvaluateResult, 'runs'>): boolean {
+  return result.runs.some((r) => r.scores.some((s) => !s.infra_error));
+}
+
 export function runnerCommit(): string | null {
   try {
     return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;

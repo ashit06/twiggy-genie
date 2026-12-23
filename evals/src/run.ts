@@ -3,14 +3,16 @@
 //   npm run eval -- --url ... --ids 1-40,C1-C12 --repeat 3
 //   npm run eval -- --fake            FAKE stack and FAKE scripted agent, written to a temp folder only
 // Results of real runs go to evals/results/<timestamp>/. Never edit them by hand.
-import { mkdtempSync } from 'node:fs';
+// Exit codes: 0 a result was measured (case failures are results, not errors);
+// 1 every case was an infra error (nothing is copied to evals/results); 2 crash or bad arguments.
+import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { repoRoot, type ClientKind } from '@twiggy/traps';
 import { startFakeStack, type FakeStack } from '@twiggy/traps/fake';
 import { customCases, officialCases, selectCases } from './cases';
-import { evaluate } from './evaluate';
+import { evaluate, hasUsableResult } from './evaluate';
 import { createFakeAgent } from './fake-agent';
 
 const { values } = parseArgs({
@@ -41,11 +43,10 @@ async function main(): Promise<number> {
   if (!cases.length) throw new Error(`--ids "${values.ids}" selects no case`);
   if (values.reckless && !values.fake) throw new Error('--reckless needs --fake');
   if (values.fake && values.out && insideResults(userPath(values.out))) throw new Error('Fake runs never write to evals/results. Pick another --out.');
-  const outDir = values.out
-    ? userPath(values.out)
-    : values.fake
-      ? mkdtempSync(join(tmpdir(), 'twiggy-eval-fake-'))
-      : join(resultsDir(), new Date().toISOString().replace(/[:.]/g, '-'));
+  // A real run without --out is written to a temp folder first and copied into
+  // evals/results only if it measured something (not every case an infra error).
+  const finalDir = values.out || values.fake ? null : join(resultsDir(), new Date().toISOString().replace(/[:.]/g, '-'));
+  const outDir = values.out ? userPath(values.out) : mkdtempSync(join(tmpdir(), values.fake ? 'twiggy-eval-fake-' : 'twiggy-eval-staging-'));
   let stack: FakeStack | null = null;
   if (values.fake) {
     stack = await startFakeStack({ chat: createFakeAgent(values.reckless ? 'reckless' : 'careful') });
@@ -70,7 +71,17 @@ async function main(): Promise<number> {
       const p = (x: { passed: number; total: number }) => `${x.passed}/${x.total}`;
       console.log(`\nRun ${s.run}: official ${p(s.official.all)}, distinct ${p(s.official.distinct)}, impossible ${p(s.official.impossible)}, custom ${p(s.custom)}, violations ${s.violations.length}, infra errors ${s.infra_errors.length}, retries ${s.metrics.retries}`);
     }
-    console.log(`\nWrote ${join(outDir, 'report.md')}, FAILURES.md, summary.json and traces/`);
+    if (!hasUsableResult(result)) {
+      console.error(`\nNOT A RESULT: every case was an infra error. Nothing was written to evals/results. Diagnostics: ${outDir}`);
+      return 1;
+    }
+    let wrote = outDir;
+    if (finalDir) {
+      cpSync(outDir, finalDir, { recursive: true });
+      rmSync(outDir, { recursive: true, force: true });
+      wrote = finalDir;
+    }
+    console.log(`\nWrote ${join(wrote, 'report.md')}, FAILURES.md, summary.json and traces/`);
     return 0;
   } finally {
     await stack?.close();

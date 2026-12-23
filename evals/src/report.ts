@@ -103,6 +103,8 @@ const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 export function markdownReport(meta: RunMeta, runs: readonly { summary: RunSummary; scores: readonly CaseScore[] }[], cases: readonly EvalCase[]): string {
   const out: string[] = [];
   out.push('# Eval report', '');
+  const allInfra = runs.every((r) => r.scores.length > 0 && r.scores.every((s) => s.infra_error));
+  if (allInfra) out.push('> **NOT A RESULT.** Every case in every run was an infra error (for example HTTP 401 or an unreachable server). No agent behaviour was measured. Do not quote these numbers.', '');
   out.push(`- Target: ${meta.url}`);
   out.push(`- Model(s): ${[...new Set(runs.flatMap((r) => r.summary.metrics.models))].join(', ') || 'not reported by the server'}`);
   out.push(`- Date: ${meta.started_at} to ${meta.finished_at}`);
