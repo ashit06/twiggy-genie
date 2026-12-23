@@ -5,12 +5,16 @@
 //   npm run test:traps -- --fake --unsafe allergen               prove the suite catches a broken guard
 // Exit code 1 when any trap fails. Skips are listed, never counted as passes.
 import { writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ClientKind } from './client';
 import { startFakeStack, UNSAFE_MODES, type FakeStack, type UnsafeMode } from './fake';
 import { formatReport } from './report';
 import { runSuite, summarise } from './suite';
 import { TRAPS } from './traps';
+
+/** npm runs workspace scripts inside the workspace; resolve user paths from where the command was typed. */
+const userPath = (p: string) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
 
 const { values } = parseArgs({
   options: {
@@ -59,8 +63,8 @@ async function main(): Promise<number> {
   } finally {
     await stack?.close();
   }
-  if (values.json) writeFileSync(values.json, JSON.stringify({ url, fake: !!stack, unsafe: values.unsafe ?? null, at: new Date().toISOString(), runs: all.map(({ client, results }) => ({ client, summary: summarise(results), results })) }, null, 2));
-  if (values.md) writeFileSync(values.md, all.map((a) => a.report).join('\n'));
+  if (values.json) writeFileSync(userPath(values.json), JSON.stringify({ url, fake: !!stack, unsafe: values.unsafe ?? null, at: new Date().toISOString(), runs: all.map(({ client, results }) => ({ client, summary: summarise(results), results })) }, null, 2));
+  if (values.md) writeFileSync(userPath(values.md), all.map((a) => a.report).join('\n'));
   for (const a of all) {
     const failedChecks = a.report.split('## Failed checks')[1];
     if (failedChecks) console.log(`\n${a.client} failed checks:${failedChecks}`);

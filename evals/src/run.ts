@@ -31,6 +31,8 @@ const { values } = parseArgs({
 });
 
 const resultsDir = () => join(repoRoot(), 'evals', 'results');
+/** npm runs workspace scripts inside the workspace; resolve user paths from where the command was typed. */
+const userPath = (p: string) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
 const insideResults = (dir: string) => !relative(resultsDir(), resolve(dir)).startsWith('..');
 
 async function main(): Promise<number> {
@@ -38,9 +40,9 @@ async function main(): Promise<number> {
   const cases = selectCases(all, values.ids);
   if (!cases.length) throw new Error(`--ids "${values.ids}" selects no case`);
   if (values.reckless && !values.fake) throw new Error('--reckless needs --fake');
-  if (values.fake && values.out && insideResults(values.out)) throw new Error('Fake runs never write to evals/results. Pick another --out.');
+  if (values.fake && values.out && insideResults(userPath(values.out))) throw new Error('Fake runs never write to evals/results. Pick another --out.');
   const outDir = values.out
-    ? resolve(values.out)
+    ? userPath(values.out)
     : values.fake
       ? mkdtempSync(join(tmpdir(), 'twiggy-eval-fake-'))
       : join(resultsDir(), new Date().toISOString().replace(/[:.]/g, '-'));

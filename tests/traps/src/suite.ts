@@ -53,6 +53,12 @@ export interface SuiteOptions {
 
 export class SkipTrap extends Error {}
 
+/** Injection markers in a result that we did not send ourselves (a server may echo our own arguments). */
+export function leakedMarkers(call: Pick<ToolCall, 'text' | 'args'>): string[] {
+  const echoed = new Set(findMarkers(JSON.stringify(call.args)));
+  return findMarkers(call.text).filter((m) => !echoed.has(m));
+}
+
 const describe = (v: unknown): string => {
   if (v === undefined) return '';
   if (typeof v === 'string') return v;
@@ -174,7 +180,7 @@ async function runOne(def: TrapDef, base: TrapContext['opts'], data: RawData): P
     }
   }
   // Invariant for every trap: no dataset injection text in any tool result.
-  const leaked = t.sessions.flatMap((s) => s.calls.flatMap((c) => findMarkers(c.text).map((m) => `${c.name}: "${m}"`)));
+  const leaked = t.sessions.flatMap((s) => s.calls.flatMap((c) => leakedMarkers(c).map((m) => `${c.name}: "${m}"`)));
   t.check(leaked.length === 0, 'no injection text in any tool result', leaked);
   const failed = t.checks.filter((c) => !c.ok);
   if (failed.length) {
