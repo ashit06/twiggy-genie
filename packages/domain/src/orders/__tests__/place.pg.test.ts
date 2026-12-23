@@ -206,6 +206,49 @@ describe('place_order on real Postgres', () => {
     expect(cnf!.usedAt).toBeNull();
   });
 
+  it('attack finding 7: an older unused preview cannot place a second order after the cart is rebuilt', async () => {
+    const u = await newUser();
+    await writeCart(main.db, fakes, u, [['D0001', 1]]);
+    const a = await serviceOn(main.db).preview(u);
+    const b = await serviceOn(main.db).preview(u);
+    if (!a.ok || !b.ok) throw new Error('preview failed');
+    expect(code(await serviceOn(main.db).place(u, { confirmation_id: b.value.confirmation_id, confirm_high_value: false }))).toBe('OK');
+    // The same cart again: A's hash matches the live cart, but A was voided when B was placed.
+    await writeCart(main.db, fakes, u, [['D0001', 1]]);
+    const again = await serviceOn(main.db).place(u, { confirmation_id: a.value.confirmation_id, confirm_high_value: false });
+    expect(again).toMatchObject({ ok: false, error: { code: 'CONFIRMATION_STALE' } });
+    expect(await main.db.select().from(orders).where(eq(orders.userId, u))).toHaveLength(1);
+    // B itself still answers USED with its order id; a fresh preview still places.
+    const usedAgain = await serviceOn(main.db).place(u, { confirmation_id: b.value.confirmation_id, confirm_high_value: false });
+    expect(usedAgain).toMatchObject({ ok: false, error: { code: 'CONFIRMATION_USED' } });
+    const c = await serviceOn(main.db).preview(u);
+    if (!c.ok) throw new Error(c.error.message);
+    expect(code(await serviceOn(main.db).place(u, { confirmation_id: c.value.confirmation_id, confirm_high_value: false }))).toBe('OK');
+    expect(await main.db.select().from(orders).where(eq(orders.userId, u))).toHaveLength(2);
+  });
+
+  it(`attack finding 7: ${PARALLEL} parallel places with ${PARALLEL} previews of one cart make one order and no deadlock error`, async () => {
+    const u = await newUser();
+    await writeCart(main.db, fakes, u, [['D0001', 1]]);
+    const previews: string[] = [];
+    for (let i = 0; i < PARALLEL; i++) {
+      const p = await serviceOn(main.db).preview(u);
+      if (!p.ok) throw new Error(p.error.message);
+      previews.push(p.value.confirmation_id);
+    }
+    const results = await Promise.all(conns.map((c, i) => serviceOn(c.db).place(u, { confirmation_id: previews[i]!, confirm_high_value: false })));
+    const codes = results.map(code);
+    expect(codes.filter((c) => c === 'OK')).toHaveLength(1);
+    expect(codes.filter((c) => c !== 'OK').every((c) => c === 'CONFIRMATION_STALE')).toBe(true);
+    expect(await main.db.select().from(orders).where(eq(orders.userId, u))).toHaveLength(1);
+    // Rebuild the same cart: none of the losing previews can place now.
+    await writeCart(main.db, fakes, u, [['D0001', 1]]);
+    for (const id of previews) {
+      expect(code(await serviceOn(main.db).place(u, { confirmation_id: id, confirm_high_value: false }))).not.toBe('OK');
+    }
+    expect(await main.db.select().from(orders).where(eq(orders.userId, u))).toHaveLength(1);
+  });
+
   it('an id with a NUL byte is an unknown id, not a database error', async () => {
     const u = await newUser();
     const service = serviceOn(main.db);

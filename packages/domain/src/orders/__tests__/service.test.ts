@@ -133,6 +133,8 @@ describe('preview', () => {
     await c.setCart(u, [['D0001', 1]]);
     const preview = unwrap(await c.service.preview(u));
     expect(preview.warnings.map((w) => w.code)).toEqual(['ALLERGEN_NOT_VERIFIABLE']);
+    // Attack finding 1: the note is in the message text the user is shown, not only in warnings.
+    expect(preview.message).toMatch(/Allergy note: "fish" could only be checked by dish name/);
   });
 });
 
@@ -228,6 +230,36 @@ describe('place: the five confirmation failures', () => {
     await c.setCart(u, [['D0001', 2]]);
     await c.setCart(u, [['D0001', 1]]);
     expect(code(await c.service.place(u, { confirmation_id: preview.confirmation_id, confirm_high_value: false }))).toBe('OK');
+  });
+});
+
+describe('place: an older preview never places a second order (attack finding 7)', () => {
+  it('placing B voids A in the same transaction; A then answers STALE even for the same cart', async () => {
+    const c = ctx();
+    const u = await c.user({ diet: 'veg' });
+    await c.setCart(u, [['D0001', 1]]);
+    const a = unwrap(await c.service.preview(u));
+    const b = unwrap(await c.service.preview(u));
+    expect(code(await c.service.place(u, { confirmation_id: b.confirmation_id, confirm_high_value: false }))).toBe('OK');
+    expect((await confirmationRow(a.confirmation_id)).usedAt).not.toBeNull();
+    expect((await confirmationRow(a.confirmation_id)).orderId).toBeNull();
+    await c.setCart(u, [['D0001', 1]]);
+    const r = await c.service.place(u, { confirmation_id: a.confirmation_id, confirm_high_value: false });
+    expect(r).toMatchObject({ ok: false, error: { code: 'CONFIRMATION_STALE' } });
+    expect(await orderCount(u)).toBe(1);
+    expect(code(await c.service.place(u, { confirmation_id: b.confirmation_id, confirm_high_value: false }))).toBe('CONFIRMATION_USED');
+  });
+
+  it("another user's previews are untouched", async () => {
+    const c = ctx();
+    const u1 = await c.user({ diet: 'veg' });
+    const u2 = await c.user({ diet: 'veg' });
+    await c.setCart(u1, [['D0001', 1]]);
+    await c.setCart(u2, [['D0001', 1]]);
+    const p1 = unwrap(await c.service.preview(u1));
+    const p2 = unwrap(await c.service.preview(u2));
+    expect(code(await c.service.place(u1, { confirmation_id: p1.confirmation_id, confirm_high_value: false }))).toBe('OK');
+    expect(code(await c.service.place(u2, { confirmation_id: p2.confirmation_id, confirm_high_value: false }))).toBe('OK');
   });
 });
 

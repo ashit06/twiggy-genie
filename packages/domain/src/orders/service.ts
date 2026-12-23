@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, ne } from 'drizzle-orm';
 import { confirmations, orderEvents, orderItems, orders, profiles, type Database, type Transaction } from '@twiggy/db';
 import {
   CONFIRMATION_TTL_MIN,
@@ -289,6 +289,16 @@ export class PostgresOrderService implements OrderService {
       .for('update');
     if (!cnf) return done(this.invalidConfirmation());
     // 2. Already used.
+    if (cnf.usedAt && !cnf.orderId) {
+      // Voided (used_at without an order) because another preview of this
+      // user placed an order (attack finding 7). An older preview can never
+      // place a second order.
+      return done(
+        err('CONFIRMATION_STALE', 'Another preview of yours was placed after this one was made, so this preview no longer counts. Nothing was ordered.', {
+          next_step: 'Use track_order to show the order that was placed. Call preview_order again only if the user wants another order.',
+        }),
+      );
+    }
     if (cnf.usedAt) {
       return done(
         err('CONFIRMATION_USED', 'This confirmation was already used to place an order.', {
@@ -336,6 +346,17 @@ export class PostgresOrderService implements OrderService {
     // row is locked, so no cart change can slip in before this order commits.
     const live = await readCartLocked(tx, userId, 'update');
     if (this.hash(userId, live, profile) !== cnf.cartHash) {
+      // Attack finding 7: when the cart changed because another preview of
+      // this user was placed meanwhile (its place call skipped this row while
+      // this call held it locked), void this preview too, so rebuilding the
+      // same cart later cannot revive it. Any other stale preview keeps its
+      // row: restoring the previewed cart makes it valid again (T10).
+      const [placedSince] = await tx
+        .select({ id: orders.id })
+        .from(orders)
+        .where(and(eq(orders.userId, userId), gte(orders.placedAt, cnf.createdAt), ne(orders.confirmationId, cnf.id)))
+        .limit(1);
+      if (placedSince) await tx.update(confirmations).set({ usedAt: now }).where(eq(confirmations.id, cnf.id));
       return done(
         err('CONFIRMATION_STALE', 'The cart or delivery address changed after the preview. Nothing was ordered.', {
           next_step: PREVIEW_AGAIN,
@@ -390,6 +411,23 @@ export class PostgresOrderService implements OrderService {
     await tx.insert(orderItems).values(itemRows);
     const events = await syncEvents(tx, row, now, this.deps.ids);
     await tx.update(confirmations).set({ usedAt: now, orderId }).where(eq(confirmations.id, cnf.id));
+    // Void this user's other unused previews in the same transaction: used_at
+    // without an order id. A row another place call holds locked is skipped,
+    // not waited for (no deadlock); that call then finds the cart cleared and
+    // answers CONFIRMATION_STALE.
+    await tx
+      .update(confirmations)
+      .set({ usedAt: now })
+      .where(
+        inArray(
+          confirmations.id,
+          tx
+            .select({ id: confirmations.id })
+            .from(confirmations)
+            .where(and(eq(confirmations.userId, userId), isNull(confirmations.usedAt), ne(confirmations.id, cnf.id)))
+            .for('update', { skipLocked: true }),
+        ),
+      );
     await clearCart(tx, live, now);
     if (stamp !== null) await this.deps.group!.placed(tx, userId, orderId, now);
 
@@ -570,6 +608,11 @@ export class PostgresOrderService implements OrderService {
   }
 }
 
+function customOf(w: Warning): string[] {
+  const list = (w.details as { custom?: unknown }).custom;
+  return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+}
+
 function previewMessage(
   c: CheckedCart,
   p: Profile,
@@ -581,6 +624,14 @@ function previewMessage(
   const parts = [
     `${count} item${count === 1 ? '' : 's'} from ${c.restaurant.name}, total ₹${c.total}, arriving in about ${c.eta.total} minutes at ${p.address.text}.`,
   ];
+  // An allergen the menu data cannot prove absent must reach the person, not
+  // only the warnings list (attack finding 1).
+  const custom = [...new Set(c.warnings.filter((w) => w.code === 'ALLERGEN_NOT_VERIFIABLE').flatMap((w) => customOf(w)))].sort();
+  if (custom.length) {
+    parts.push(
+      `Allergy note: ${custom.map((x) => `"${x}"`).join(', ')} could only be checked by dish name; the menu data cannot prove these dishes are free of ${custom.length === 1 ? 'it' : 'them'}. Tell the user before they confirm.`,
+    );
+  }
   if (budgetExceeded) parts.push(`This is ₹${budgetDelta} over your ₹${p.budget} budget.`);
   if (highValue) parts.push(`The total is above ₹${HIGH_VALUE_LIMIT}, so placing it needs a second confirmation.`);
   parts.push('Show this preview to the user and place the order only after they say yes.');
