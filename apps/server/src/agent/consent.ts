@@ -11,9 +11,9 @@ const YES_CORE = new Set([
   'perfect', 'lgtm', 'book', 'place', 'kar', 'karo', 'kardo', 'go', 'bhejo', 'bhej', 'affirmative', '👍',
 ]);
 const YES_FILLER = new Set([
-  'please', 'pls', 'plz', 'ahead', 'it', 'the', 'order', 'do', 'de', 'dena', 'now', 'hai', 'bhai', 'sir', 'that', "that's",
+  'please', 'pls', 'plz', 'ahead', 'it', 'the', 'order', 'de', 'dena', 'now', 'hai', 'bhai', 'sir', 'that', "that's",
   'thats', 'fine', 'great', 'good', 'looks', 'sounds', 'right', 'correct', 'sahi', 'ji', 'yes', 'go', 'for', 'with', 'this',
-  'one', 'dijiye', 'kijiye', 'karo', 'kar', 'do', 'just', 'and', 'thanks', 'thank', 'you', 'boss', 'all', 'set', 'is',
+  'one', 'dijiye', 'kijiye', 'karo', 'kar', 'just', 'and', 'thanks', 'thank', 'you', 'boss', 'all', 'set', 'is',
 ]);
 const NO_CORE = new Set([
   'no', 'nope', 'nah', 'na', 'nahi', 'nahin', 'nai', 'cancel', "don't", 'dont', 'mat', 'ruko', 'wait', 'stop', 'chhodo',
@@ -25,7 +25,9 @@ const NO_FILLER = new Set([
 ]);
 
 /** Exact phrases that are YES even though one word alone would not decide it. */
-const YES_PHRASES = new Set(['go ahead', 'do it', 'order it', 'place it', 'place the order', 'place order', 'ha kar do', 'haan kar do', 'kar do', 'theek hai', 'thik hai', 'sounds good', 'looks good', 'go for it', 'send it', 'bhej do']);
+// "do" is also Hindi for "two": "do kar do" means "make it two", so "do" is
+// never a filler word; only these whole phrases use it.
+const YES_PHRASES = new Set(['go ahead', 'do it', 'yes do it', 'ok do it', 'please do', 'haan ji kar do', 'ji kar do', 'yes kar do', 'ok kar do', 'order it', 'place it', 'place the order', 'place order', 'ha kar do', 'haan kar do', 'kar do', 'theek hai', 'thik hai', 'sounds good', 'looks good', 'go for it', 'send it', 'bhej do']);
 
 function tokens(text: string): string[] | null {
   const t = text

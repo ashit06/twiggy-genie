@@ -410,3 +410,37 @@ describe('providers at the route', () => {
     expect(usage.cost).toBeNull();
   });
 });
+
+describe('conversation state in Postgres (PGlite)', () => {
+  it('a preview made before a restart is placed by "yes" after it, with history replayed to the model', async () => {
+    const { createTestDb } = await import('@twiggy/db/testing');
+    const { users } = await import('@twiggy/db');
+    const { DbConversationStore } = await import('./store');
+    const db = await createTestDb();
+    try {
+      const container = makeContainer();
+      const u = await signup(container, { diet: 'veg', city: 'Bengaluru' });
+      await db.db.insert(users).values({ id: u.userId });
+      const { dishes } = await menuWith(container, u.userId, 'Bengaluru', (d) => d.some((x) => x.orderable));
+      const dish = dishes.find((d) => d.orderable)!;
+      const store = () => new DbConversationStore({ db: db.db, clock: container.clock, ids: container.ids });
+      const first = scriptedModel([{ tool: 'add_to_cart', args: { dish_id: dish.id } }, { tool: 'preview_order' }, { text: 'Ready when you are.' }]);
+      const before = chatApp(container, { store: store(), models: { primary: { ok: true, value: resolved(first.model) }, fallback: null } });
+      const t1 = await chat(before.app, u.cookie, `one ${dish.name} please`);
+      expect(eventsOf(t1, 'preview')).toHaveLength(1);
+
+      const second = scriptedModel([{ text: 'Anything else?' }]);
+      const after = chatApp(container, { store: store(), models: { primary: { ok: true, value: resolved(second.model) }, fallback: null } });
+      const t2 = await chat(after.app, u.cookie, 'yes', t1.conversationId);
+      expect(eventsOf(t2, 'order-status')).toHaveLength(1);
+      expect(await ordersOf(container, u.userId)).toHaveLength(1);
+
+      await chat(after.app, u.cookie, 'thanks, that is all', t1.conversationId);
+      const replay = JSON.stringify(second.model.doStreamCalls.at(-1)?.prompt);
+      expect(replay).toContain(`one ${dish.name} please`);
+      expect(replay).toContain('Ready when you are.');
+    } finally {
+      await db.close();
+    }
+  });
+});

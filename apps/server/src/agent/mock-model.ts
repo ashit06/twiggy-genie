@@ -82,6 +82,7 @@ interface DishLike {
   spice_level: number;
   eta?: { total: number };
   orderable?: boolean;
+  allergens?: string[];
 }
 
 function errorOf(output: Record<string, unknown>): { code: string; message: string } | null {
@@ -127,8 +128,14 @@ function pickFromSearch(output: Record<string, unknown>, ctx: TurnContext | null
   return candidates[0] ?? null;
 }
 
-function swapCandidate(menu: Record<string, unknown>, excludeId: string | undefined, milder: boolean): DishLike | null {
-  const dishes = ((menu.dishes as DishLike[] | undefined) ?? []).filter((d) => d.orderable && d.id !== excludeId);
+/** Chat-only exclusions are checked by add_to_cart, not by get_menu's orderable flag; the mock skips obvious hits to avoid a wasted call. */
+function avoidsChatAllergens(d: DishLike, extra: readonly string[]): boolean {
+  const words = new Set(extra.flatMap((a) => (a === 'nuts' ? ['peanut', 'tree_nut'] : [a.replace(/s$/, '').replace(' ', '_')])));
+  return !(d.allergens ?? []).some((a) => words.has(a));
+}
+
+function swapCandidate(menu: Record<string, unknown>, excludeId: string | undefined, milder: boolean, extra: readonly string[] = []): DishLike | null {
+  const dishes = ((menu.dishes as DishLike[] | undefined) ?? []).filter((d) => d.orderable && d.id !== excludeId && avoidsChatAllergens(d, extra));
   const sorted = [...dishes].sort((a, b) => (milder ? a.spice_level - b.spice_level : b.spice_level - a.spice_level) || a.price - b.price);
   return sorted[0] ?? null;
 }
@@ -191,6 +198,15 @@ export function decideMockAction(options: V4CallOptions): Action {
     case 'search_restaurants': {
       if (err) return say(err.message);
       const pick = pickFromSearch(last.output, ctx);
+      // Empty with a hint that removes a non-safety filter (query, rating): try once without it.
+      const relax = ((last.output.relaxation_hints as string[] | undefined) ?? [])
+        .map((h) => /^Remove (query|min_rating)$/.exec(h)?.[1])
+        .find(Boolean);
+      if (!pick && relax && steps.filter((s) => s.name === 'search_restaurants').length === 1) {
+        const retry = { ...last.input };
+        delete retry[relax];
+        return tool('search_restaurants', retry);
+      }
       if (!pick) {
         const reason = (last.output.empty_reason as string | null) ?? hi(ctx, 'Nothing matches all of that.', 'Sab conditions ke saath kuch nahi mila.');
         const hints = (last.output.relaxation_hints as string[] | undefined) ?? [];
@@ -202,7 +218,7 @@ export function decideMockAction(options: V4CallOptions): Action {
     case 'get_menu': {
       if (err) return say(err.message);
       const target = ctx?.edit_target;
-      const next = swapCandidate(last.output, target?.dish_id, intent.spice === 'less' || c?.maxSpice !== undefined);
+      const next = swapCandidate(last.output, target?.dish_id, intent.spice === 'less' || c?.maxSpice !== undefined, c?.extraAllergens ?? []);
       if (!next || !target) return say(hi(ctx, 'I could not find another safe dish there that fits.', 'Wahan koi aur safe dish nahi mili.'));
       return tool('add_to_cart', { dish_id: next.id, quantity: target.quantity });
     }
