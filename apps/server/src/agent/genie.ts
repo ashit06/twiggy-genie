@@ -432,6 +432,8 @@ export class Genie {
       .flatMap((m) => m.parts.filter((p): p is { type: 'text'; text: string } => p.type === 'text').map((p) => `${m.role}: ${p.text}`))
       .slice(-6);
     const intent = await this.extractIntent(turn, text, cart, historyText);
+    // An answer to last turn's question ("anything", "you choose") continues that order.
+    if ((intent.kind === 'chitchat' || intent.kind === 'question') && state.lastAskedTurn === turnNo - 1 && cart.items.length === 0) intent.kind = 'order';
     if (intent.language === 'hinglish') state.language = 'hinglish';
     const lang = state.language;
 

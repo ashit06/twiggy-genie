@@ -358,7 +358,7 @@ export function parseIntentRules(text: string, opts: { cartLines?: number } = {}
   }
   if (intent.kind === 'chitchat') {
     const wantsFood =
-      /\b(order|want|craving|hungry|bhook|get me|send|bhej|chahiye|suggest|recommend|feed me|something|kuch|khana|khaana|eat|food|dinner|lunch|breakfast|snack|dikhao|show me|find|search|looking for|any)\b/.test(t) ||
+      /\b(order|want|craving|hungry|bhook|get me|send|bhej|chahiye|suggest|recommend|feed me|something|anything|surprise me|kuch|khana|khaana|eat|food|dinner|lunch|breakfast|snack|dikhao|show me|find|search|looking for|any|you choose|your choice|aap hi bata|kuch bhi)\b/.test(t) ||
       intent.dish !== null ||
       intent.cuisine !== null ||
       intent.course !== null ||
