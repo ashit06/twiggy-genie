@@ -118,7 +118,26 @@ function invalidQuantity(quantity: unknown, min: number) {
   });
 }
 
-export function createCartService(deps: CartDeps): CartService {
+type Mutation = { mode: 'add'; replaceCart: boolean; extra: readonly string[] } | { mode: 'set' };
+
+/** A cart change made inside a caller's transaction (B4 group orders). Never replaces the cart. */
+export interface LockedMutation {
+  dish_id: string;
+  quantity: number;
+  /** add: adds to the line, guarded. set: sets the line, 0 removes; guarded only when it grows. */
+  mode: 'add' | 'set';
+}
+
+export interface RealCartService extends CartService {
+  /**
+   * The same guarded add/set as add_to_cart and update_cart, inside `tx`, for
+   * `profile` (the caller already read it through the profile service). Locks
+   * the cart row like every other cart change.
+   */
+  mutateIn(tx: Transaction, userId: string, input: LockedMutation, profile: Profile): Promise<Result<CartMutationOutput>>;
+}
+
+export function createCartService(deps: CartDeps): RealCartService {
   const { db, catalog, guardrails, clock, ids } = deps;
 
   const findDish = (raw: string): Dish | null => catalog.getDish(raw.trim().toUpperCase());
@@ -201,9 +220,8 @@ export function createCartService(deps: CartDeps): CartService {
     });
   }
 
-  type Mutation = { mode: 'add'; replaceCart: boolean; extra: readonly string[] } | { mode: 'set' };
-
-  async function mutate(userId: string, dishIdRaw: string, quantity: number, m: Mutation): Promise<Result<CartMutationOutput>> {
+  /** Quantity and dish checks that need no database. */
+  function resolve(dishIdRaw: string, quantity: number, m: Mutation): Result<{ dish: Dish; restaurant: Restaurant }> {
     const min = m.mode === 'add' ? MIN_QUANTITY : 0;
     if (typeof quantity !== 'number' || !isValidQuantity(quantity, min)) return invalidQuantity(quantity, min);
     const dish = findDish(dishIdRaw);
@@ -215,71 +233,92 @@ export function createCartService(deps: CartDeps): CartService {
     }
     const restaurant = catalog.getRestaurant(dish.restaurant_id);
     if (!restaurant) return err('DISH_NOT_FOUND', `No dish with id ${dishIdRaw}.`, { details: { dish_id: dishIdRaw } });
+    return ok({ dish, restaurant });
+  }
+
+  async function mutate(userId: string, dishIdRaw: string, quantity: number, m: Mutation): Promise<Result<CartMutationOutput>> {
+    const r = resolve(dishIdRaw, quantity, m);
+    if (!r.ok) return r;
     const p = await deps.profile.get(userId);
     if (!p.ok) return p;
-    const profile = p.value;
+    return db.transaction((tx) => apply(tx, userId, r.value.dish, r.value.restaurant, quantity, m, p.value));
+  }
+
+  async function apply(
+    tx: Transaction,
+    userId: string,
+    dish: Dish,
+    restaurant: Restaurant,
+    quantity: number,
+    m: Mutation,
+    profile: Profile,
+  ): Promise<Result<CartMutationOutput>> {
     const extra = m.mode === 'add' ? m.extra : [];
+    const { cart, lines } = await lockCart(tx, userId, ids, clock.now());
+    const existing = lines.find((l) => l.dishId === dish.id);
+    const current = existing?.quantity ?? 0;
+    const next = m.mode === 'add' ? current + quantity : quantity;
+    let guardWarnings: Warning[] = [];
 
-    return db.transaction(async (tx): Promise<Result<CartMutationOutput>> => {
-      const { cart, lines } = await lockCart(tx, userId, ids, clock.now());
-      const existing = lines.find((l) => l.dishId === dish.id);
-      const current = existing?.quantity ?? 0;
-      const next = m.mode === 'add' ? current + quantity : quantity;
-      let guardWarnings: Warning[] = [];
-
-      if (m.mode === 'set' && quantity === 0) {
-        if (!existing) {
-          // Already absent: update_cart is idempotent, so a retried remove succeeds and changes nothing (no version bump).
-          return ok(await snapshot(tx, cart.id, profile));
-        }
-        await tx.delete(cartItems).where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, dish.id)));
-        await bump(tx, cart.id, lines.length > 1 ? cart.restaurantId : null);
-        const s = await snapshot(tx, cart.id, profile);
-        return ok(s);
+    if (m.mode === 'set' && quantity === 0) {
+      if (!existing) {
+        // Already absent: update_cart is idempotent, so a retried remove succeeds and changes nothing (no version bump).
+        return ok(await snapshot(tx, cart.id, profile));
       }
-
-      if (next > MAX_QUANTITY) {
-        return err('INVALID_QUANTITY', `At most ${MAX_QUANTITY} of one dish; your cart already has ${current} of ${dish.name}.`, {
-          details: { dish_id: dish.id, in_cart: current, requested: quantity, max: MAX_QUANTITY },
-          next_step: `Add at most ${MAX_QUANTITY - current} more, or use update_cart to set the quantity.`,
-        });
-      }
-
-      if (next === current) {
-        // Nothing changes (update_cart to the same quantity): no version bump.
-        const s = await snapshot(tx, cart.id, profile);
-        return ok(s);
-      }
-
-      // Raising a quantity or adding a dish re-runs the guards with the current profile.
-      if (next > current) {
-        const g = guard(dish, restaurant, profile, extra);
-        if (!g.ok) return g;
-        guardWarnings = g.value.warnings;
-      }
-
-      // One restaurant per cart. Another restaurant's dish needs replace_cart (after asking the user).
-      const cartRestaurantId = lines.length ? (cart.restaurantId ?? catalog.getDish(lines[0]!.dishId)?.restaurant_id ?? null) : null;
-      if (cartRestaurantId !== null && cartRestaurantId !== restaurant.id) {
-        if (!(m.mode === 'add' && m.replaceCart)) return conflict(cartRestaurantId, restaurant);
-        await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
-      }
-      // `existing` is always from this restaurant, so it survives a replace.
-      if (existing) {
-        await tx
-          .update(cartItems)
-          .set({ quantity: next })
-          .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, dish.id)));
-      } else {
-        await tx.insert(cartItems).values({ cartId: cart.id, dishId: dish.id, quantity: next });
-      }
-      await bump(tx, cart.id, restaurant.id);
+      await tx.delete(cartItems).where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, dish.id)));
+      await bump(tx, cart.id, lines.length > 1 ? cart.restaurantId : null);
       const s = await snapshot(tx, cart.id, profile);
-      return ok({ cart: s.cart, warnings: [...guardWarnings, ...s.warnings] });
-    });
+      return ok(s);
+    }
+
+    if (next > MAX_QUANTITY) {
+      return err('INVALID_QUANTITY', `At most ${MAX_QUANTITY} of one dish; your cart already has ${current} of ${dish.name}.`, {
+        details: { dish_id: dish.id, in_cart: current, requested: quantity, max: MAX_QUANTITY },
+        next_step: `Add at most ${MAX_QUANTITY - current} more, or use update_cart to set the quantity.`,
+      });
+    }
+
+    if (next === current) {
+      // Nothing changes (update_cart to the same quantity): no version bump.
+      const s = await snapshot(tx, cart.id, profile);
+      return ok(s);
+    }
+
+    // Raising a quantity or adding a dish re-runs the guards with the current profile.
+    if (next > current) {
+      const g = guard(dish, restaurant, profile, extra);
+      if (!g.ok) return g;
+      guardWarnings = g.value.warnings;
+    }
+
+    // One restaurant per cart. Another restaurant's dish needs replace_cart (after asking the user).
+    const cartRestaurantId = lines.length ? (cart.restaurantId ?? catalog.getDish(lines[0]!.dishId)?.restaurant_id ?? null) : null;
+    if (cartRestaurantId !== null && cartRestaurantId !== restaurant.id) {
+      if (!(m.mode === 'add' && m.replaceCart)) return conflict(cartRestaurantId, restaurant);
+      await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
+    }
+    // `existing` is always from this restaurant, so it survives a replace.
+    if (existing) {
+      await tx
+        .update(cartItems)
+        .set({ quantity: next })
+        .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, dish.id)));
+    } else {
+      await tx.insert(cartItems).values({ cartId: cart.id, dishId: dish.id, quantity: next });
+    }
+    await bump(tx, cart.id, restaurant.id);
+    const s = await snapshot(tx, cart.id, profile);
+    return ok({ cart: s.cart, warnings: [...guardWarnings, ...s.warnings] });
   }
 
   return {
+    async mutateIn(tx: Transaction, userId: string, input: LockedMutation, profile: Profile): Promise<Result<CartMutationOutput>> {
+      const m: Mutation = input.mode === 'add' ? { mode: 'add', replaceCart: false, extra: [] } : { mode: 'set' };
+      const r = resolve(input.dish_id, input.quantity, m);
+      if (!r.ok) return r;
+      return apply(tx, userId, r.value.dish, r.value.restaurant, input.quantity, m, profile);
+    },
+
     async get(userId: string): Promise<Result<ViewCartOutput>> {
       const p = await deps.profile.get(userId);
       if (!p.ok) return p;

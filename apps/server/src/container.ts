@@ -4,6 +4,8 @@ import {
   createAuthService,
   createCartService,
   createCatalogService,
+  createGroupSafety,
+  createGroupService,
   createGuardrailService,
   createOrderEventBus,
   createOrderService,
@@ -11,6 +13,7 @@ import {
   createProfileService,
   loadCatalogData,
   type CatalogData,
+  type GroupService,
   type ScryptParams,
 } from '@twiggy/domain';
 import { createFakeServices } from '@twiggy/fakes';
@@ -31,6 +34,8 @@ export interface Container extends Services {
   clock: Clock;
   ids: IdGenerator;
   mode: 'fake' | 'real';
+  /** B4 group orders. Null with SERVICES=fake. */
+  groups?: GroupService | null;
 }
 
 export interface ContainerOptions {
@@ -59,21 +64,28 @@ export function createContainer(opts: ContainerOptions): Container {
     const guardrails = createGuardrailService();
     const auth = createAuthService({ db, clock, ids, scrypt: opts.scrypt });
     const profile = createProfileService({ db, clock });
-    const catalog = createCatalogService({ data: opts.catalogData, guardrails, profile });
-    const cart = createCartService({ db, catalog, guardrails, profile, clock, ids });
+    // B4: the safety-relevant services see the merged group profile for hosts
+    // of an open group (everyone's allergens, strictest diet). Profile routes
+    // and get_profile keep the user's own profile.
+    const groupSafety = createGroupSafety({ db, profiles: profile });
+    const guardedProfile = groupSafety.profileService(profile);
+    const catalog = createCatalogService({ data: opts.catalogData, guardrails, profile: guardedProfile });
+    const cart = createCartService({ db, catalog, guardrails, profile: guardedProfile, clock, ids });
     const orderEvents = createOrderEventBus();
     const orders = createOrderService({
       db,
       clock,
       ids,
-      profiles: profile,
+      profiles: guardedProfile,
       catalog,
       guardrails,
       bus: orderEvents,
       stageSeconds: opts.config.stageSeconds,
+      group: groupSafety,
     });
+    const groups = createGroupService({ db, clock, ids, catalog, cart, guardrails, safety: groupSafety });
     const ticker = createOrderTicker({ db, clock, ids, bus: orderEvents, intervalMs: opts.tickerIntervalMs });
-    return { ...base, mode: 'real', auth, profile, guardrails, catalog, cart, orders, orderEvents, tasks: [ticker] };
+    return { ...base, mode: 'real', auth, profile, guardrails, catalog, cart, orders, orderEvents, groups, tasks: [ticker] };
   }
 
   const fakes = createFakeServices({ clock, ids, stageSeconds: opts.config.stageSeconds });
@@ -87,6 +99,7 @@ export function createContainer(opts: ContainerOptions): Container {
     cart: fakes.cart,
     orders: fakes.orders,
     orderEvents: fakes.orderEvents,
+    groups: null,
     tasks: fakes.tasks,
   };
 }

@@ -11,6 +11,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import type { Address, OrderSchedule } from '@twiggy/contracts';
@@ -170,6 +171,12 @@ export const confirmations = pgTable(
     expiresAt: tstz('expires_at').notNull(),
     usedAt: tstz('used_at'),
     orderId: text('order_id').references((): AnyPgColumn => orders.id),
+    /**
+     * B4 group orders: the group safety stamp (group id, membership version and
+     * members' profile versions) the preview was checked under. Null outside a
+     * group. Place refuses the confirmation when the stamp no longer matches.
+     */
+    groupStamp: text('group_stamp'),
   },
   (t) => [
     check('confirmations_total_check', sql`${t.total} > 0`),
@@ -282,5 +289,90 @@ export const messages = pgTable(
   (t) => [
     check('messages_role_check', sql`${t.role} IN ('user', 'assistant', 'tool', 'system')`),
     index('messages_conversation_idx').on(t.conversationId, t.createdAt),
+  ],
+);
+
+/* ------------------------------ B4 group orders ----------------------------- */
+
+/**
+ * A shared cart opened by a host. The cart itself is the host's carts row;
+ * the group adds members, attribution and the merged safety profile. The
+ * join code is stored only as a SHA-256 hash, like tokens.
+ */
+export const groupOrders = pgTable(
+  'group_orders',
+  {
+    id: text('id').primaryKey(),
+    hostUserId: text('host_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull().unique(),
+    /** The restaurant the group orders from, set at creation from the host's cart. */
+    restaurantId: text('restaurant_id').references(() => restaurants.id),
+    status: text('status').notNull(),
+    /** Bumped on every membership change; part of the safety stamp. */
+    version: integer('version').notNull().default(0),
+    createdAt: created(),
+    /** The join code stops working after this; the group then ends at the next touch. */
+    expiresAt: tstz('expires_at').notNull(),
+    closedAt: tstz('closed_at'),
+    orderId: text('order_id').references(() => orders.id),
+  },
+  (t) => [
+    check('group_orders_status_check', sql`${t.status} IN ('open', 'closed', 'placed')`),
+    uniqueIndex('group_orders_one_open_per_host').on(t.hostUserId).where(sql`${t.status} = 'open'`),
+  ],
+);
+
+export const groupMembers = pgTable(
+  'group_members',
+  {
+    id: text('id').primaryKey(),
+    groupId: text('group_id')
+      .notNull()
+      .references(() => groupOrders.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    /** Derived from the email's local part; never the email itself. */
+    displayName: text('display_name').notNull(),
+    joinedAt: tstz('joined_at').notNull(),
+    leftAt: tstz('left_at'),
+    leftReason: text('left_reason'),
+  },
+  (t) => [
+    check('group_members_role_check', sql`${t.role} IN ('host', 'guest')`),
+    check(
+      'group_members_left_reason_check',
+      sql`${t.leftReason} IS NULL OR ${t.leftReason} IN ('left', 'removed', 'closed', 'placed', 'expired')`,
+    ),
+    unique('group_members_group_user_unique').on(t.groupId, t.userId),
+    /** A user is in at most one live group, as host or guest. */
+    uniqueIndex('group_members_one_live_group').on(t.userId).where(sql`${t.leftAt} IS NULL`),
+  ],
+);
+
+/**
+ * How much of each host cart line a guest added. The cart line holds the
+ * total; whatever the guests' shares do not cover counts as the host's.
+ */
+export const groupCartShares = pgTable(
+  'group_cart_shares',
+  {
+    groupId: text('group_id')
+      .notNull()
+      .references(() => groupOrders.id, { onDelete: 'cascade' }),
+    dishId: text('dish_id')
+      .notNull()
+      .references(() => dishes.id),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    quantity: integer('quantity').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.groupId, t.dishId, t.userId] }),
+    check('group_cart_shares_quantity_check', sql`${t.quantity} BETWEEN 1 AND 50`),
   ],
 );

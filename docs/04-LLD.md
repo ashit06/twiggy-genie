@@ -12,6 +12,7 @@ packages/domain/src/
   auth/  profile/  guardrails/      lane A
   catalog/  cart/                   lane B
   orders/                           lane C
+  group/                            B4 group orders (section 11)
 apps/server/src/
   app.ts  main.ts  container.ts     Phase 0, then integrator
   config.ts  http/                  Phase 0, then integrator
@@ -20,6 +21,7 @@ apps/server/src/
   routes/orders/                    lane C
   mcp/                              lane D
   agent/  routes/chat/              lane E
+  routes/group/                     B4 group orders (section 11)
 apps/web/                           lane F
 evals/                              lane G
 tests/traps/                        lane G
@@ -326,4 +328,26 @@ Dishes carry the familiar Indian veg, egg and non-veg marks plus a Jain badge, a
 
 `DATABASE_URL, PUBLIC_BASE_URL, LLM_PROVIDER, LLM_MODEL, LLM_API_KEY, LLM_FALLBACK_PROVIDER, LLM_FALLBACK_MODEL, LLM_FALLBACK_API_KEY, EVAL_TOKEN_ENABLED, SIM_STAGE_SECONDS, PORT`
 
+<<<<<<< HEAD
 Also: `HOST` (default `0.0.0.0`), `SERVICES` (`real`, the default since Phase 2; `fake` for tests and UI work; anything else refuses to boot), `DEMO_EMAIL` and `DEMO_PASSWORD` (both set: the optional demo account of section 2 is created at boot, idempotently), `LLM_BASE_URL`, `LLM_FALLBACK_BASE_URL`, `LLM_PRICE_PER_MTOK` (lane E), `LLM_MAX_WAIT_SECONDS` and `LLM_MAX_RPM` (section 8.7; `LLM_FALLBACK_API_KEY` and `LLM_FALLBACK_BASE_URL` default to the primary's when the fallback provider is the same), `LOCAL_DB=pglite` or `--local` (no-database mode on PGlite, migrated and seeded at boot), `PGLITE_DIR` (persist local mode; in memory when unset), `WEB_DIST`, `TWIGGY_ROOT` (repo root when it cannot be found), and for tests `TEST_DATABASE_URL`.
+=======
+Also: `HOST` (default `0.0.0.0`), `SERVICES` (`real`, the default since Phase 2; `fake` for tests and UI work; anything else refuses to boot), `DEMO_EMAIL` and `DEMO_PASSWORD` (both set: the optional demo account of section 2 is created at boot, idempotently), `LLM_BASE_URL`, `LLM_FALLBACK_BASE_URL`, `LLM_PRICE_PER_MTOK` (lane E), `LOCAL_DB=pglite` or `--local` (no-database mode on PGlite, migrated and seeded at boot), `PGLITE_DIR` (persist local mode; in memory when unset), `WEB_DIST`, `TWIGGY_ROOT` (repo root when it cannot be found), and for tests `TEST_DATABASE_URL`.
+
+## 11. Group orders (bonus B4)
+
+A signed-in host opens a group from a non-empty cart and shares `/group/<code>`. Signed-in guests join and add their own dishes to the **host's cart**; nothing else about the cart changes (one row, one restaurant, same hash). No MCP tool is added or renamed.
+
+**Tables (migration `0001_group_orders`, additive):** `group_orders` (id `grp_`, host_user_id, code_hash unique, restaurant_id, status `open|closed|placed`, version, created_at, expires_at, closed_at, order_id; at most one `open` per host), `group_members` (id `gmb_`, group_id, user_id, role `host|guest`, display_name, joined_at, left_at, left_reason; unique (group_id, user_id); at most one live membership per user), `group_cart_shares` (group_id, dish_id, user_id, quantity; how much of a line a guest added, the rest is the host's). `confirmations.group_stamp` (nullable).
+
+**Codes:** `ids.token()` without its prefix (256 random bits, base64url), stored as `sha256("group:" + code)`, valid 24 hours and only while the group is open. `POST /api/group/link` replaces it. Wrong, malformed, expired, closed and removed-member codes all give 404 `NOT_FOUND`. Invite and join share a token bucket per IP and per user (10, then one per 6 s).
+
+**Safety:** `GroupSafety` (domain/group/safety.ts) is the one place the merged profile is built: `mergeGroupProfile` (guardrails/group.ts) takes the union of every live member's canonical and custom allergens and the strictest diet (nonveg < eggetarian < veg < jain; unknown fails closed to jain), keeping the host's address, budget and `updated_at`. The container passes `groupSafety.profileService(profile)` to catalogue, cart and orders, so `assertDishAllowed` runs unchanged on it at add, search/menu, preview and place. `/api/profile` and `get_profile` keep the user's own profile. Group messages say "a group member is allergic to peanut" / "the group's strictest diet is vegetarian", never who.
+
+**Stamp and locks:** the stamp is a hash of (group id, membership version, each guest's diet and allergens). Preview locks the group row `FOR SHARE` and guests' profiles `FOR SHARE` before the cart, re-reads if the stamp moved, and stores it in `confirmations.group_stamp`. Place (after the existing profile check) locks the group `FOR UPDATE` and guests' profiles `FOR SHARE`; a stamp different from the one read means re-read, one different from the confirmation's is `CONFIRMATION_STALE`. So join, leave, removal and a guest's allergy change all invalidate an outstanding confirmation, and a join cannot slip in between the checks and the commit. Lock order everywhere: group row, members' profiles, host's cart. Outside a group both stamps are null and preview/place behave as before.
+
+**Endings, never fail-open:** leave/remove take that guest's shares out of the cart and bump the version; close and expiry take every guest share out and keep the host's own dishes; a placed order ends the group in the place transaction. An expired group is ended at the next touch of any group route; until then its allergens still apply.
+
+**REST (`/api/group`, session cookie only):** `GET` (live group or `ended{reason}`), `POST` (create, code shown once), `POST /link`, `GET /invite/:code`, `POST /join {code, display_name?}`, `GET /menu` (group restaurant, merged profile), `PATCH /items {dish_id, quantity}` (your own share, 0 removes), `DELETE /items/:dishId` (host), `DELETE /members/:id` (host), `POST /leave` (guest), `POST /close` (host). Schemas in `contracts/src/group.ts`. Views carry display names (first letters of the email's local part, or a typed name) and member ids, never emails, user ids, addresses, ETAs for guests or allergen lists. Eval users are refused (create `FEATURE_DISABLED`, join `NOT_FOUND`). `SERVICES=fake` answers `GET` with no group and refuses the rest.
+
+**Web:** "Order with friends" in the cart panel, `/group/:code` join page, `/group` shared cart with "Added by" labels, the group menu and members. One poller (`state/group.tsx`), every 3 s while a group is live and the tab is visible. Only the host previews and places, from the chat, through section 6 unchanged.
+>>>>>>> phase3/group-order

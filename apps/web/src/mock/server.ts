@@ -8,6 +8,7 @@ import {
   CreateTokenRequestSchema,
   CreateTokenResponseSchema,
   ErrorBodySchema,
+  GroupResponseSchema,
   HTTP_STATUS,
   HealthResponseSchema,
   LoginRequestSchema,
@@ -253,6 +254,10 @@ export class MockServer {
       return r.ok ? this.json(MenuResponseSchema, r.value) : this.fromError(r.error);
     }
 
+    // B4 group orders: the mock has none. GET answers "no group" so the cart
+    // panel renders as before; everything else is refused, like SERVICES=fake.
+    if (method === 'GET' && path === '/api/group') return this.json(GroupResponseSchema, { group: null, ended: null, warnings: [] });
+    if (path === '/api/group' || path.startsWith('/api/group/')) return this.error('FEATURE_DISABLED', 'Group orders are not available in the mock.');
     if (method === 'GET' && path === '/api/cart') return this.json(CartResponseSchema, { cart: b.cart(userId), warnings: b.cartWarnings(userId) });
     if (method === 'PATCH' && path === '/api/cart/items') {
       const parsed = PatchCartItemsRequestSchema.safeParse(body);

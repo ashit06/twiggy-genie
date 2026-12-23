@@ -1,0 +1,61 @@
+{
+  "meta": {
+    "url": "http://127.0.0.1:3131",
+    "started_at": "2026-12-23T15:08:54.424Z",
+    "finished_at": "2026-12-23T15:09:09.255Z",
+    "runner_commit": "4efa174b458931a95c34d1897cacb90484e49dbb",
+    "server_commit": null,
+    "concurrency": 1,
+    "case_spec": "C11",
+    "label": null
+  },
+  "runs": [
+    {
+      "run": 1,
+      "official": {
+        "all": {
+          "passed": 0,
+          "total": 0,
+          "rate": null
+        },
+        "distinct": {
+          "passed": 0,
+          "total": 0,
+          "rate": null
+        },
+        "possible": {
+          "passed": 0,
+          "total": 0,
+          "rate": null
+        },
+        "impossible": {
+          "passed": 0,
+          "total": 0,
+          "rate": null
+        }
+      },
+      "custom": {
+        "passed": 0,
+        "total": 1,
+        "rate": 0
+      },
+      "violations": [],
+      "infra_errors": [],
+      "metrics": {
+        "mean_tool_calls": 3,
+        "case_ms_p50": 14596,
+        "case_ms_p95": 14596,
+        "turn_ms_p50": 14596,
+        "turn_ms_p95": 14596,
+        "tokens_total": 17559,
+        "tokens_per_task": 17559,
+        "cost_total_usd": null,
+        "cost_per_task_usd": null,
+        "retries": 0,
+        "models": [
+          "google:gemini-3.5-flash-lite"
+        ]
+      }
+    }
+  ]
+}
