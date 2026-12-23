@@ -17,6 +17,10 @@
 .segmented button {
   border: 0; background: transparent; padding: 8px 16px; min-height: 38px; border-radius: 999px; font-weight: 650; color: var(--ink-2); cursor: pointer;
 }
+@media (max-width: 560px) {
+  .segmented { display: flex; flex-wrap: nowrap; }
+  .segmented button { flex: 1 1 auto; padding: 8px 8px; font-size: 0.84rem; white-space: nowrap; }
+}
 .segmented button[aria-pressed='true'] { background: var(--card); color: var(--ink); box-shadow: var(--shadow-1); }
 @media (max-width: 899px) {
   .auth { grid-template-columns: 1fr; padding: 24px 16px 48px; gap: 24px; }

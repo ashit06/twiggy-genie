@@ -198,6 +198,12 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .notice-ok { background: var(--leaf-soft); border-color: #b9d9b0; color: #1c4f1f; }
 .notice-info { background: var(--paper-2); border-color: var(--line); color: var(--ink-2); }
 .notice strong { display: block; }
+.notice > span { flex: 1 1 200px; min-width: 0; }
+.notice > svg { flex: none; margin-top: 2px; }
+@media (max-width: 560px) {
+  .notice { flex-wrap: wrap; }
+  .notice > .btn { margin-left: 32px; }
+}
 .toast {
   position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 60;
   background: var(--ink); color: var(--paper); padding: 12px 18px; border-radius: 12px; box-shadow: var(--shadow-2); font-weight: 600;

@@ -184,7 +184,7 @@ export function OrderDetailPage() {
               </div>
               <div>
                 <dt>
-                  <PinIcon width={15} height={15} /> Delivered to
+                  <PinIcon width={15} height={15} /> Delivery address
                 </dt>
                 <dd>{o.delivery_address.text}, {o.delivery_address.city}</dd>
               </div>
