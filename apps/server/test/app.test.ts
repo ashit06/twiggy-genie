@@ -66,6 +66,10 @@ describe('route modules are mounted', () => {
     ['DELETE', '/api/tokens', 401, 'UNAUTHORIZED'],
     ['DELETE', '/api/tokens/tok_1', 401, 'UNAUTHORIZED'],
     ['POST', '/api/eval/token', 400, 'VALIDATION_ERROR'],
+    ['GET', '/api/restaurants', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/restaurants/R001/menu', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/cart', 401, 'UNAUTHORIZED'],
+    ['PATCH', '/api/cart/items', 401, 'UNAUTHORIZED'],
   ] as const)('%s %s is mounted and answers %i %s without credentials', async (method, path, status, code) => {
     const res = await createApp(container).request(path, { method });
     expect(res.status).toBe(status);
@@ -78,10 +82,6 @@ describe('route modules are mounted', () => {
   });
 
   it.each([
-    ['GET', '/api/restaurants'],
-    ['GET', '/api/restaurants/R001/menu'],
-    ['GET', '/api/cart'],
-    ['PATCH', '/api/cart/items'],
     ['GET', '/api/orders'],
     ['GET', '/api/orders/ord_1'],
     ['GET', '/api/orders/ord_1/events'],
