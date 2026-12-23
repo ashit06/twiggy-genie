@@ -12,9 +12,12 @@ const YES_CORE = new Set([
 ]);
 const YES_FILLER = new Set([
   'please', 'pls', 'plz', 'ahead', 'it', 'the', 'order', 'de', 'dena', 'now', 'hai', 'bhai', 'sir', 'that', "that's",
-  'thats', 'fine', 'great', 'good', 'looks', 'sounds', 'right', 'correct', 'sahi', 'ji', 'yes', 'go', 'for', 'with', 'this',
-  'one', 'dijiye', 'kijiye', 'karo', 'kar', 'just', 'and', 'thanks', 'thank', 'you', 'boss', 'all', 'set', 'is',
+  'thats', 'fine', 'great', 'good', 'looks', 'sounds', 'right', 'correct', 'sahi', 'ji', 'yes', 'go', 'this',
+  'dijiye', 'kijiye', 'karo', 'kar', 'and', 'thanks', 'thank', 'you', 'boss', 'all', 'set',
 ]);
+// Deliberately not fillers: "is" ("is that ok", "is it done" are questions
+// typed without "?"), and "one", "just", "for", "with" ("ok just one" changes
+// the quantity).
 const NO_CORE = new Set([
   'no', 'nope', 'nah', 'na', 'nahi', 'nahin', 'nai', 'cancel', "don't", 'dont', 'mat', 'ruko', 'wait', 'stop', 'chhodo',
   'rehne', 'nevermind', 'never', 'abort', 'hold',
@@ -51,6 +54,10 @@ export function classifyConsent(text: string): Consent {
   // "ha ha" is laughter, not consent ("ha" alone is Hinglish yes).
   if (list.filter((w) => w === 'ha').length >= 2) return 'OTHER';
   if (YES_PHRASES.has(joined)) return 'YES';
+  // "confirm hai" and "order confirmed" ask about the state of the order when
+  // typed without "?". "hai" is consent only in "theek hai" / "sahi hai".
+  if (list.some((w, i) => w === 'hai' && !['theek', 'thik', 'sahi'].includes(list[i - 1] ?? ''))) return 'OTHER';
+  if (list.includes('order') && list.some((w) => w === 'confirmed' || w === 'done') && !list.some((w) => w !== 'confirmed' && w !== 'done' && YES_CORE.has(w))) return 'OTHER';
   const isYes = list.some((w) => YES_CORE.has(w)) && list.every((w) => YES_CORE.has(w) || YES_FILLER.has(w)) && !list.some((w) => NO_CORE.has(w) || w === 'not' || w === 'but');
   // Lone fillers that read as yes only with a core word: "it", "order" alone are not consent.
   if (isYes) {

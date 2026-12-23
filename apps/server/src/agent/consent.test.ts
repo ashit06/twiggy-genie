@@ -23,6 +23,12 @@ describe('classifyConsent (LLD 8.2)', () => {
     'theek hai',
     'yes go ahead',
     'kar do',
+    'haan theek hai',
+    'sahi hai ok',
+    'confirmed',
+    'done',
+    'yes confirm the order',
+    "yes that's right",
   ])('YES: %s', (text) => {
     expect(classifyConsent(text)).toBe('YES');
   });
@@ -60,6 +66,22 @@ describe('classifyConsent (LLD 8.2)', () => {
     'ha ha ha',
     'haha',
     'lol',
+    // Questions typed without a question mark.
+    'is that ok',
+    'is this confirmed',
+    'is it done',
+    'ok is that right',
+    'confirm hai',
+    'order confirm hai',
+    'order confirmed',
+    'order done',
+    // Quantity or item changes that start or end with a yes word.
+    'ok just one',
+    'just one ok',
+    'yes just the one',
+    'yes one',
+    'ok that one',
+    'ok for one',
   ])('OTHER: %j', (text) => {
     expect(classifyConsent(text)).toBe('OTHER');
   });
