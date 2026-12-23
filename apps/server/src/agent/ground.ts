@@ -120,7 +120,8 @@ export function groundModelIntent(model: Intent, userText: string, restaurantNam
   const cuisine = model.cuisine && (dish || cuisineSupported(model.cuisine, words)) ? model.cuisine : null;
   const course = model.course && (dish || courseSupported(model.course, words)) ? model.course : null;
   const spice = model.spice && SPICE_STEMS.test(plain) ? model.spice : null;
-  const max_total = model.max_total !== null && NUMBER_WORDS.test(plain) && (PRICE_WORDS.test(plain) || /\b\d{2,5}\b/.test(plain)) ? model.max_total : null;
+  // A number in the text, or a stated price wish ("cheap", "sasta", "budget").
+  const max_total = model.max_total !== null && (PRICE_WORDS.test(plain) || /\b\d{2,5}\b/.test(plain)) ? model.max_total : null;
   const max_eta = model.max_eta !== null && SPEED_WORDS.test(plain) ? model.max_eta : null;
   const quantity = model.quantity !== null && NUMBER_WORDS.test(plain) ? model.quantity : null;
   return { ...model, restaurant_name: restaurant, dish, cuisine, course, spice, max_total, max_eta, quantity };

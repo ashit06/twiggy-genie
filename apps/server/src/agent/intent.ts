@@ -454,6 +454,16 @@ export function parseIntentRules(text: string, opts: { cartLines?: number; resta
       intent.edit_target = intent.dish ?? (target?.[1] && !/^(one|cart|order|it)$/.test(target[1].trim()) ? target[1].trim() : null);
     }
   }
+  // "is it spicy?", "does it have peanuts?", "kya ye veg hai?": a question about
+  // what is shown, not a new order, even though it names a food property.
+  if (
+    intent.kind === 'chitchat' &&
+    /\?\s*$/.test(original) &&
+    /^(is|are|does|do|did|was|will|would|has|have|kya|kitna|kitni|kitne|how|what|which|why|when)\b/.test(t) &&
+    !/\b(get|order|send|bhej\w*|want|add|find|show|search|recommend|suggest|give|mangwa\w*|chahiye)\b/.test(t)
+  ) {
+    intent.kind = 'question';
+  }
   if (intent.kind === 'chitchat') {
     const wantsFood =
       /\b(order|want|craving|hungry|bhook|get me|send|bhej|chahiye|suggest|recommend|feed me|something|anything|surprise me|kuch|khana|khaana|eat|food|dinner|lunch|breakfast|snack|dikhao|show me|find|search|looking for|any|you choose|your choice|you pick|you decide|aap hi bata|kuch bhi)\b/.test(t) ||
