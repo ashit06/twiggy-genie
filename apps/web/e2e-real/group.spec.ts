@@ -1,4 +1,5 @@
 import { test as base, expect, type Browser, type Page } from '@playwright/test';
+import { audit } from '../e2e/a11y';
 
 // B4 group order against the REAL server (SERVICES=real, LLM_PROVIDER=mock):
 // two browser contexts, a host and a guest with a peanut allergy. Order counts
@@ -68,6 +69,7 @@ test('real server: a host and an allergic guest order together', async ({ page, 
   const link = await linkInput.inputValue();
   expect(link).toMatch(/\/group\/[A-Za-z0-9_-]{43}$/);
   await expect(cart.getByTestId('added-by').first()).toContainText('You ×1');
+  expect(await audit(page), 'host cart with a group').toEqual([]);
 
   // Guest at 375 px: allergic to peanut. Opens the link, signs up, joins.
   const guest = await guestPage(browser);
@@ -75,6 +77,7 @@ test('real server: a host and an allergic guest order together', async ({ page, 
     await guest.page.goto(link);
     await signUp(guest.page, { diet: 'Vegetarian', allergens: ['Peanut'], email: `asha.guest${stamp}@example.in` });
     await expect(guest.page.getByRole('heading', { name: /^Join Meera's group order/ })).toBeVisible();
+    expect(await audit(guest.page), 'join page at 375px').toEqual([]);
     await guest.page.getByLabel('Name to show the group (optional)').fill('Asha');
     await guest.page.getByRole('button', { name: 'Join group' }).click();
     await expect(guest.page).toHaveURL(/\/group$/);
@@ -93,6 +96,7 @@ test('real server: a host and an allergic guest order together', async ({ page, 
     const dosa = shared.getByTestId('group-line').filter({ hasText: 'Mysore Masala Dosa' });
     await expect(dosa).toContainText('2 × Mysore Masala Dosa');
     await expect(dosa.getByTestId('added-by')).toContainText('You ×1');
+    expect(await audit(guest.page), 'group page at 375px').toEqual([]);
     const width = await guest.page.evaluate(() => document.documentElement.scrollWidth);
     expect(width).toBeLessThanOrEqual(375);
 
@@ -114,6 +118,9 @@ test('real server: a host and an allergic guest order together', async ({ page, 
 
     // Host removes the unsafe line from the group page, then reviews and places.
     await page.goto('/group');
+    await expect(page.getByRole('heading', { level: 1, name: 'Group order' })).toBeVisible();
+    await expect(page.getByTestId('group-menu').getByRole('listitem').first()).toBeVisible();
+    expect(await audit(page), 'host group page').toEqual([]);
     await page.getByRole('button', { name: 'Remove Lemon Rice (Regular) from the order' }).click();
     await expect(page.getByTestId('group-line').filter({ hasText: 'Lemon Rice' })).toHaveCount(0);
     await expect(page.getByTestId('group-blocked-notice')).toHaveCount(0);
