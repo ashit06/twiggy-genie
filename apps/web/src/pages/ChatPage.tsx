@@ -67,6 +67,19 @@ export function ChatPage() {
     el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
   }, [contentKey, lastLength]);
 
+  // When a reply ends with a preview or order card, bring the card's top into view
+  // so the total, address and arrival time are on screen, not scrolled past.
+  const busy = state.busy;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || busy || !lastLength) return;
+    const cards = el.querySelectorAll<HTMLElement>('.msg-assistant:last-child .preview, .msg-assistant:last-child .order-card');
+    const card = cards[cards.length - 1];
+    if (!card) return;
+    const top = card.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 12;
+    if (top < el.scrollTop || card.getBoundingClientRect().bottom > el.getBoundingClientRect().bottom) el.scrollTo({ top, behavior: 'auto' });
+  }, [busy, lastLength]);
+
   useEffect(() => {
     if (!sheetOpen) return;
     sheetClose.current?.focus();

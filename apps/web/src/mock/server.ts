@@ -52,6 +52,8 @@ export class MockServer {
   readonly backend: MockBackend;
   readonly hooks: ScriptHooks = { failNext: null, nextReply: null };
   readonly requests: MockRequestLog[] = [];
+  /** Test hook: the next request whose path starts with one of these fails once with a 500. */
+  readonly failPaths: string[] = [];
   private readonly genie: MockGenie;
 
   constructor(
@@ -74,6 +76,11 @@ export class MockServer {
       }
     }
     this.requests.push({ method: request.method, path: url.pathname, body });
+    const failAt = this.failPaths.findIndex((p) => url.pathname.startsWith(p));
+    if (failAt >= 0) {
+      this.failPaths.splice(failAt, 1);
+      return this.error('INTERNAL', 'The kitchen dropped that request. Please try again.');
+    }
     try {
       return await this.route(request.method, url, body);
     } catch (e) {

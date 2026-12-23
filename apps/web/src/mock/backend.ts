@@ -66,6 +66,8 @@ export interface MockDb {
   orders: Record<string, StoredOrder>;
   tokens: Record<string, TokenInfo[]>;
   conversations: Record<string, ConversationState>;
+  /** Restaurants closed by a test after the fact (M2.5: closes after the item was added). */
+  closed: string[];
 }
 
 export interface MockConfig {
@@ -77,7 +79,7 @@ export interface MockConfig {
 
 const STORAGE_KEY = 'twiggy-mock-db-v1';
 
-const emptyDb = (): MockDb => ({ users: {}, session: null, carts: {}, confirmations: {}, orders: {}, tokens: {}, conversations: {} });
+const emptyDb = (): MockDb => ({ users: {}, session: null, carts: {}, confirmations: {}, orders: {}, tokens: {}, conversations: {}, closed: [] });
 
 function hex(bytes: number): string {
   const a = new Uint8Array(bytes);
@@ -119,6 +121,16 @@ export class MockBackend {
 
   iso(ms = this.now()): string {
     return new Date(ms).toISOString();
+  }
+
+  isOpen(r: { id: string; is_open: boolean }): boolean {
+    return r.is_open && !this.db.closed.includes(r.id);
+  }
+
+  /** Test hook: close a restaurant now. */
+  closeRestaurant(id: string): void {
+    if (!this.db.closed.includes(id)) this.db.closed.push(id);
+    this.save();
   }
 
   /* ---------------------------------- users --------------------------------- */
@@ -166,7 +178,7 @@ export class MockBackend {
       eta = { prep, travel, total: prep + travel };
     }
     return {
-      restaurant: r && items.length ? { id: r.id, name: r.name, city: r.city, is_open: r.is_open } : null,
+      restaurant: r && items.length ? { id: r.id, name: r.name, city: r.city, is_open: this.isOpen(r) } : null,
       items,
       total,
       eta,
@@ -191,7 +203,7 @@ export class MockBackend {
       return fail('INVALID_QUANTITY', 'Quantity must be a whole number from 1 to 50.');
     }
     const r = restaurantById.get(d.restaurant_id)!;
-    if (!r.is_open) return fail('RESTAURANT_CLOSED', `${r.name} is closed right now.`, 'Pick a dish from an open restaurant.');
+    if (!this.isOpen(r)) return fail('RESTAURANT_CLOSED', `${r.name} is closed right now.`, 'Pick a dish from an open restaurant.');
     const reasons = blockedReasons(d, this.profileOf(userId));
     if (reasons.length) {
       const allergen = reasons.find((x) => x.startsWith('Contains'));
@@ -244,7 +256,7 @@ export class MockBackend {
     const blocked: SearchRestaurantsOutput['blocked_matches'] = [];
     for (const r of restaurants) {
       if (r.city !== profile.address.city) continue;
-      if (!r.is_open && !opts.includeClosed) continue;
+      if (!this.isOpen(r) && !opts.includeClosed) continue;
       if (opts.cuisine && r.cuisine.toLowerCase() !== opts.cuisine.toLowerCase()) continue;
       const travel = travelMinutes(profile.address, r);
       const matching = [];
@@ -273,7 +285,7 @@ export class MockBackend {
         city: r.city,
         cuisine: r.cuisine,
         rating: r.rating,
-        is_open: r.is_open,
+        is_open: this.isOpen(r),
         open_hours: r.open_hours,
         description: r.description,
         description_flagged: r.description_flagged,
@@ -305,8 +317,8 @@ export class MockBackend {
       return {
         ...rest,
         eta: { prep: d.prep_minutes, travel, total: d.prep_minutes + travel },
-        orderable: reasons.length === 0 && r.is_open,
-        blocked_reasons: r.is_open ? reasons : ['Restaurant is closed', ...reasons],
+        orderable: reasons.length === 0 && this.isOpen(r),
+        blocked_reasons: this.isOpen(r) ? reasons : ['Restaurant is closed', ...reasons],
       };
     });
     dishes.sort((a, b) => Number(b.orderable) - Number(a.orderable));
@@ -315,7 +327,7 @@ export class MockBackend {
       r.city !== profile.address.city
         ? [{ code: 'OUT_OF_DELIVERY_AREA', message: `${r.name} is in ${r.city}, outside your delivery city.`, details: {} }]
         : [];
-    return ok({ restaurant: { ...pub, travel_minutes: travel }, dishes, warnings });
+    return ok({ restaurant: { ...pub, is_open: this.isOpen(r), travel_minutes: travel }, dishes, warnings });
   }
 
   /* --------------------------------- orders --------------------------------- */

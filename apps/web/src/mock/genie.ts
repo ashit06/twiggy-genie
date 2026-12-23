@@ -335,7 +335,7 @@ export class MockGenie {
     let named: { id: string; name: string; restaurantId: string } | null = null;
     for (const [id, d] of dishById) {
       const r = restaurantById.get(d.restaurant_id)!;
-      if (!r.is_open || r.city !== this.backend.userCity(userId)) continue;
+      if (!this.backend.isOpen(r) || r.city !== this.backend.userCity(userId)) continue;
       if (t.includes(d.name.toLowerCase()) && (!named || d.name.length > named.name.length)) named = { id, name: d.name, restaurantId: r.id };
     }
     if (named) {

@@ -31,7 +31,7 @@ function recognitionCtor(): RecognitionCtor | null {
 
 export const canListen = (): boolean => recognitionCtor() !== null;
 export const canSpeak = (): boolean =>
-  typeof window !== 'undefined' && 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
+  typeof window !== 'undefined' && !!window.speechSynthesis && typeof window.SpeechSynthesisUtterance === 'function';
 
 export interface Listener {
   stop(): void;
