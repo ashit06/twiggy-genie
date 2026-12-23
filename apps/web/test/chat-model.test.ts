@@ -1,6 +1,6 @@
 import type { Cart, CartItem, ChatStreamEvent, PreviewOrderOutput, Profile } from '@twiggy/contracts';
 import { describe, expect, it } from 'vitest';
-import { chatReducer, initialChatState, previewAvailability, previewPositions, profileConflicts, toolOutcome, type AssistantMessage, type ChatState } from '../src/lib/chat-model';
+import { chatReducer, initialChatState, previewAvailability, previewPositions, profileConflicts, toolOutcome, waitingStatus, type AssistantMessage, type ChatState } from '../src/lib/chat-model';
 
 const cart = (version: number): Cart => ({ restaurant: null, items: [], total: 0, eta: null, version });
 const preview = (id: string): PreviewOrderOutput => ({
@@ -211,5 +211,23 @@ describe('tool outcomes', () => {
     const t = assistant(s).tools[0]!;
     expect(toolOutcome(t)).toBe('failed');
     expect(t.summary).toBe('Did not finish');
+  });
+});
+
+describe('waitingStatus (Genie waiting for a rate-limited AI model)', () => {
+  const step = (state: 'running' | 'ok' | 'error', args: Record<string, unknown> = { model: 'google:lite', reason: 'rate_limit', seconds: 25 }) => ({
+    name: 'waiting_for_ai',
+    state,
+    args,
+  });
+
+  it('says it in plain words while the wait runs', () => {
+    expect(waitingStatus([step('running')])).toBe("Genie's AI is busy, waiting about 25 s");
+    expect(waitingStatus([step('running', {})])).toBe("Genie's AI is busy, waiting a moment");
+  });
+
+  it('is gone once the wait ended, and ignores real tools', () => {
+    expect(waitingStatus([step('ok')])).toBeNull();
+    expect(waitingStatus([{ name: 'search_restaurants', state: 'running', args: { seconds: 3 } }])).toBeNull();
   });
 });

@@ -11,7 +11,7 @@ import { PreviewCard } from '../components/PreviewCard';
 import { SuggestionChips } from '../components/SuggestionChips';
 import { ToolTrace } from '../components/ToolTrace';
 import { api } from '../lib/api';
-import { previewAvailability, previewPositions, type AssistantMessage, type Message } from '../lib/chat-model';
+import { previewAvailability, previewPositions, waitingStatus, type AssistantMessage, type Message } from '../lib/chat-model';
 import { DIET_LABEL, allergenLabel, rupees } from '../lib/format';
 import { MEAL_GREETING, suggestionsFor } from '../lib/suggestions';
 import { useProfile } from '../state/auth';
@@ -248,6 +248,7 @@ function MessageView({
     );
   }
   const streaming = m.status === 'streaming';
+  const waiting = streaming ? waitingStatus(m.tools) : null;
   return (
     <li className="msg msg-assistant" aria-busy={streaming}>
       <span className="avatar" aria-hidden="true">
@@ -255,6 +256,12 @@ function MessageView({
       </span>
       <div className="msg-body">
         <span className="visually-hidden">Genie:</span>
+        {waiting ? (
+          <p className="wait-status" role="status" data-testid="wait-status">
+            <span className="spinner" aria-hidden="true" />
+            <span>{waiting}</span>
+          </p>
+        ) : null}
         <ToolTrace tools={m.tools} streaming={streaming} />
         {m.parts.map((p, i) => {
           if (p.kind === 'text') {
