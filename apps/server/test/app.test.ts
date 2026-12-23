@@ -52,16 +52,32 @@ describe('health', () => {
 });
 
 describe('route modules are mounted', () => {
+  // Each real route answers without credentials with its own auth status:
+  // 401 UNAUTHORIZED when it needs a token, a 400 VALIDATION_ERROR on an empty
+  // body when it is public, 204 for logout. Never 404 (unmounted) or 501 (stub).
   it.each([
-    ['POST', '/api/auth/signup'],
-    ['POST', '/api/auth/login'],
-    ['POST', '/api/auth/logout'],
-    ['GET', '/api/profile'],
-    ['PUT', '/api/profile'],
-    ['GET', '/api/tokens'],
-    ['POST', '/api/tokens'],
-    ['DELETE', '/api/tokens'],
-    ['POST', '/api/eval/token'],
+    ['POST', '/api/auth/signup', 400, 'VALIDATION_ERROR'],
+    ['POST', '/api/auth/login', 400, 'VALIDATION_ERROR'],
+    ['GET', '/api/auth/me', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/profile', 401, 'UNAUTHORIZED'],
+    ['PUT', '/api/profile', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/tokens', 401, 'UNAUTHORIZED'],
+    ['POST', '/api/tokens', 401, 'UNAUTHORIZED'],
+    ['DELETE', '/api/tokens', 401, 'UNAUTHORIZED'],
+    ['DELETE', '/api/tokens/tok_1', 401, 'UNAUTHORIZED'],
+    ['POST', '/api/eval/token', 400, 'VALIDATION_ERROR'],
+  ] as const)('%s %s is mounted and answers %i %s without credentials', async (method, path, status, code) => {
+    const res = await createApp(container).request(path, { method });
+    expect(res.status).toBe(status);
+    expect(ErrorBodySchema.parse(await res.json()).error.code).toBe(code);
+  });
+
+  it('POST /api/auth/logout is mounted and answers 204 without a session', async () => {
+    const res = await createApp(container).request('/api/auth/logout', { method: 'POST' });
+    expect(res.status).toBe(204);
+  });
+
+  it.each([
     ['GET', '/api/restaurants'],
     ['GET', '/api/restaurants/R001/menu'],
     ['GET', '/api/cart'],
