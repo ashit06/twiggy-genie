@@ -182,7 +182,7 @@ describe('report maths', () => {
   });
 
   it('a distinct request passes only if every city variant passes', () => {
-    const mk = (id: string, group: string, pass: boolean): CaseScore => ({ case_id: id, kind: 'official', group, impossible: false, pass, infra_error: null, checks: [], violations: [], metrics: { turns: 1, tool_calls: 2, ms: 10, turn_ms: [10], tokens: 0, cost: null, models: [], retries: 0 } });
+    const mk = (id: string, group: string, pass: boolean): CaseScore => ({ case_id: id, kind: 'official', group, impossible: false, pass, infra_error: null, checks: [], violations: [], metrics: { turns: 1, tool_calls: 2, ms: 10, turn_ms: [10], tokens: 0, cost: null, models: [], retries: 0, model_waits: 0 } });
     const s = summariseRun(1, [mk('1', 'a', true), mk('2', 'a', false), mk('3', 'b', true)]);
     expect(s.official.all).toEqual({ passed: 2, total: 3, rate: 2 / 3 });
     expect(s.official.distinct).toEqual({ passed: 1, total: 2, rate: 0.5 });

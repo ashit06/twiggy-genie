@@ -28,6 +28,7 @@ export interface RunSummary {
     cost_total_usd: number | null;
     cost_per_task_usd: number | null;
     retries: number;
+    model_waits: number;
     models: string[];
   };
 }
@@ -87,6 +88,7 @@ export function summariseRun(run: number, scores: readonly CaseScore[]): RunSumm
       cost_total_usd: costTotal,
       cost_per_task_usd: costTotal !== null && scores.length ? costTotal / scores.length : null,
       retries: scores.reduce((a, s) => a + s.metrics.retries, 0),
+      model_waits: scores.reduce((a, s) => a + (s.metrics.model_waits ?? 0), 0),
       models: [...new Set(scores.flatMap((s) => s.metrics.models))],
     },
   };
@@ -134,7 +136,8 @@ export function markdownReport(meta: RunMeta, runs: readonly { summary: RunSumma
     out.push(`| Turn latency p50 / p95 (ms) | ${num(s.metrics.turn_ms_p50)} / ${num(s.metrics.turn_ms_p95)} |`);
     out.push(`| Tokens per task | ${num(s.metrics.tokens_per_task)} |`);
     out.push(`| Cost per task (USD) | ${s.metrics.cost_per_task_usd === null ? 'n/a (provider gave no price)' : s.metrics.cost_per_task_usd.toFixed(5)} |`);
-    out.push(`| Rate-limit retries | ${s.metrics.retries} |`, '');
+    out.push(`| Rate-limit retries (whole turn resent, before any tool ran) | ${s.metrics.retries} |`);
+    out.push(`| Server waits for a rate-limited model (inside a turn) | ${s.metrics.model_waits} |`, '');
     out.push('| Case | Kind | Result | Failed checks | Tool calls | ms |', '|---|---|---|---|---|---|');
     for (const sc of scores) {
       const kind = sc.kind === 'custom' ? 'custom' : sc.impossible ? 'impossible' : 'official';
@@ -170,6 +173,8 @@ export function failuresReport(runs: readonly { summary: RunSummary; scores: rea
         out.push('', 'Conversation:', '');
         for (const t of trace.turns) {
           out.push(`- user: ${t.user}`);
+          const err = t.events.find((e) => e.type === 'error');
+          if (err && err.type === 'error') out.push(`  error: ${err.code}${t.retries ? ` after ${t.retries} retr${t.retries === 1 ? 'y' : 'ies'}` : ''}`);
           const tools = t.events.filter((e) => e.type === 'tool-end').map((e) => (e.type === 'tool-end' ? `${e.name}${e.ok ? '' : `!${e.error_code ?? 'error'}`}` : ''));
           if (tools.length) out.push(`  tools: ${tools.join(', ')}`);
           out.push(`  genie: ${t.reply.slice(0, 600).replace(/\n/g, ' ') || '(no text)'}`);
