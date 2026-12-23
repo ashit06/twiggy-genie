@@ -91,13 +91,10 @@ describe('route modules are mounted', () => {
     expect(res.status).toBe(204);
   });
 
-  it.each([
-    ['POST', '/api/chat'],
-    ['POST', '/api/chat/confirm'],
-  ])('%s %s answers with the stub (501 NOT_IMPLEMENTED)', async (method, path) => {
-    const res = await createApp(container).request(path, { method });
-    expect(res.status).toBe(501);
-    expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('NOT_IMPLEMENTED');
+  it.each(['/api/chat', '/api/chat/confirm'])('POST %s is mounted and needs a token', async (path) => {
+    const res = await createApp(container).request(path, { method: 'POST' });
+    expect(res.status).toBe(401);
+    expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('UNAUTHORIZED');
   });
 
   it('unknown API routes get a JSON 404', async () => {
