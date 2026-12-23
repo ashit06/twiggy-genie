@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { APICallError } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { ChatStreamEventSchema, FakeClock, SequentialIds, unwrap, type ChatStreamEvent } from '@twiggy/contracts';
 import type { DbHandle } from '@twiggy/db';
@@ -18,7 +19,9 @@ import type { ResolvedModel } from './providers';
 export type ScriptStep =
   | { tool: string; args?: Record<string, unknown> }
   | { text: string }
-  | { error: string };
+  | { error: string }
+  /** The call fails before any output, as an HTTP error does (e.g. quota429()). */
+  | { fail: unknown };
 
 export type ScriptFn = (view: { steps: ToolStep[]; last: ToolStep | null; ctx: TurnContext | null; options: V4CallOptions }) => ScriptStep;
 
@@ -48,6 +51,7 @@ export function scriptedModel(script: (ScriptStep | ScriptFn)[], opts: { extract
         const s = next ?? opts.fallbackStep ?? { text: 'Done.' };
         step = typeof s === 'function' ? s({ steps: view.steps, last: view.steps[view.steps.length - 1] ?? null, ctx: parseTurnContext(view.system), options: options as V4CallOptions }) : s;
       }
+      if ('fail' in step) throw step.fail;
       const parts: V4StreamPart[] = [{ type: 'stream-start', warnings: [] }];
       if ('error' in step) {
         parts.push({ type: 'error', error: new Error(step.error) });
@@ -130,4 +134,33 @@ export const confirm = (app: Hono<AppEnv>, cookie: string, conversationId: strin
 
 export function eventsOf<T extends ChatStreamEvent['type']>(r: TurnResult, type: T): Extract<ChatStreamEvent, { type: T }>[] {
   return r.events.filter((e): e is Extract<ChatStreamEvent, { type: T }> => e.type === type);
+}
+
+/** A Google 429 error body (QuotaFailure and RetryInfo), as the Gemini API sends it. */
+export function googleBody(delay: string | null = '25s', quotaId = 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier') {
+  return {
+    error: {
+      code: 429,
+      message: 'You exceeded your current quota, please check your plan and billing details.',
+      status: 'RESOURCE_EXHAUSTED',
+      details: [
+        { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests', quotaId, quotaValue: '15' }] },
+        ...(delay ? [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: delay }] : []),
+      ],
+    },
+  };
+}
+
+/** A 429 as the AI SDK raises it for Google: the request body (the prompt) rides along. */
+export function quota429(delay: string | null = '25s', quotaId?: string) {
+  const body = googleBody(delay, quotaId);
+  return new APICallError({
+    message: body.error.message,
+    url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-x:streamGenerateContent?alt=sse',
+    requestBodyValues: { contents: [{ role: 'user', parts: [{ text: 'SECRET USER PROMPT: I am allergic to peanuts' }] }] },
+    statusCode: 429,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: JSON.stringify(body),
+    data: body,
+  });
 }
