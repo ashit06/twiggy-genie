@@ -92,6 +92,19 @@ describe('normaliseAllergens (LLD 7)', () => {
     [['crab'], ['shellfish']],
     [['eggs'], ['egg']],
     [['anda'], ['egg']],
+    // split, joined or pluralised differently from the synonym keys
+    [['shell fish'], ['shellfish']],
+    [['shell-fish'], ['shellfish']],
+    [['shellfishes'], ['shellfish']],
+    [['treenut'], ['tree_nut']],
+    [['treenuts'], ['tree_nut']],
+    [['tree-nuts'], ['tree_nut']],
+    [['pea nut'], ['peanut']],
+    [['peanut allergies'], ['peanut']],
+    [['soy beans'], ['soy']],
+    [['walnuts'], ['tree_nut']],
+    [['cheeses'], ['dairy']],
+    [['monkeynuts'], ['peanut']],
     [['DAIRY', ' Gluten ', 'soy', 'peanut', 'egg', 'shellfish'], ['dairy', 'gluten', 'soy', 'peanut', 'egg', 'shellfish']],
   ])('%j -> %j with no custom', (input, want) => {
     const n = normaliseAllergens(input);
@@ -155,6 +168,14 @@ describe('nameMentions', () => {
     expect(nameMentions('Mushroom Curry', 'mushrooms')).toBe(true);
     expect(nameMentions('Butter Chicken', 'fish')).toBe(false);
     expect(nameMentions('Anything', 'a')).toBe(false);
+  });
+
+  it('matches plural endings and spacing the dish name does not share', () => {
+    expect(nameMentions('Fish Fry', 'fishes')).toBe(true);
+    expect(nameMentions('Fish Fry', 'Fishes')).toBe(true);
+    expect(nameMentions('Mixed Berry Shake', 'berries')).toBe(true);
+    expect(nameMentions('Seaweed Salad', 'sea weed')).toBe(true);
+    expect(nameMentions('Butter Chicken', 'fishes')).toBe(false);
   });
 });
 

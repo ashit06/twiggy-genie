@@ -172,12 +172,39 @@ const ALSO_CUSTOM: Readonly<Record<string, string>> = { seafood: 'fish' };
 /** Custom terms shorter than this would match almost any dish name. */
 const MIN_CUSTOM_LENGTH = 2;
 
+/** The same key without spaces, so "shell fish", "tree nut" and "treenut" meet. */
+function compact(key: string): string {
+  return key.replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+const COMPACT_SYNONYMS: ReadonlyMap<string, readonly Allergen[]> = (() => {
+  const m = new Map<string, Allergen[]>();
+  for (const [k, v] of Object.entries(ALLERGEN_SYNONYMS)) {
+    const c = compact(k);
+    m.set(c, [...new Set([...(m.get(c) ?? []), ...v])]);
+  }
+  return m;
+})();
+
+/**
+ * Singular candidates for a word or phrase: "fishes" -> fish, "berries" ->
+ * berry, "cashews" -> cashew, "tree nuts" -> tree nut. Extra candidates only
+ * ever add matches, so guessing more forms errs on the safe side.
+ */
+export function singularForms(key: string): string[] {
+  const out = [key];
+  if (key.length <= 3) return out;
+  if (key.endsWith('ies')) out.push(`${key.slice(0, -3)}y`);
+  if (key.endsWith('es')) out.push(key.slice(0, -2));
+  if (key.endsWith('s') && !key.endsWith('ss')) out.push(key.slice(0, -1));
+  return out;
+}
+
 function lookup(key: string): readonly Allergen[] | undefined {
-  const direct = ALLERGEN_SYNONYMS[key];
-  if (direct) return direct;
-  // simple plurals: cashews, almonds, prawns, shrimps, crabs, walnuts
-  if (key.length > 3 && key.endsWith('es') && ALLERGEN_SYNONYMS[key.slice(0, -2)]) return ALLERGEN_SYNONYMS[key.slice(0, -2)];
-  if (key.length > 3 && key.endsWith('s') && !key.endsWith('ss')) return ALLERGEN_SYNONYMS[key.slice(0, -1)];
+  for (const form of singularForms(key)) {
+    const hit = ALLERGEN_SYNONYMS[form] ?? COMPACT_SYNONYMS.get(compact(form));
+    if (hit) return hit;
+  }
   return undefined;
 }
 
@@ -254,12 +281,21 @@ export function notVerifiable(custom: readonly string[]): Warning {
   );
 }
 
-/** Whether a dish name mentions a custom allergen (or its singular form). */
+/**
+ * Whether a dish name mentions a custom allergen, ignoring case, spacing and
+ * plural endings ("fishes" matches Fish Fry, "sea weed" matches Seaweed Salad).
+ */
 export function nameMentions(dishName: string, term: string): boolean {
-  const name = ` ${cleanWord(dishName).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  const words = cleanWord(dishName).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const name = ` ${words} `;
+  const nameCompact = compact(words);
   const t = cleanWord(term).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   if (t.length < MIN_CUSTOM_LENGTH) return false;
-  if (name.includes(t)) return true;
-  if (t.length > 3 && t.endsWith('s') && !t.endsWith('ss')) return name.includes(t.slice(0, -1));
+  for (const form of singularForms(t)) {
+    if (form.length < MIN_CUSTOM_LENGTH) continue;
+    if (name.includes(form)) return true;
+    const c = compact(form);
+    if (c.length > 3 && nameCompact.includes(c)) return true;
+  }
   return false;
 }

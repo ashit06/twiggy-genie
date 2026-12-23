@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ALLERGENS, DIETS, type Allergen, type Diet, type Dish, type Profile, type Restaurant } from '@twiggy/contracts';
 import { loadDataset, repoRoot, toPublicRestaurant } from '@twiggy/db';
-import { assertDishAllowed, blockedReasons, createGuardrailService } from './index';
+import { assertDishAllowed, blockedReasons, createGuardrailService, normaliseAllergens } from './index';
 
 // Full matrix (06-TEST-PLAN): 4 diets x (no allergen + each of 7 allergens) x
 // all 3,000 dishes, against an independent check written here from the raw
@@ -112,6 +112,58 @@ describe('guardrail matrix: 4 diets x 8 allergen settings x 3,000 dishes', () =>
     for (const roll of rolls) expect(assertDishAllowed(roll, r(roll), egg).ok).toBe(false);
     // T26: exclude_allergens: [] removes nothing
     expect(assertDishAllowed(d('D0010'), r(d('D0010')), peanut, []).ok).toBe(false);
+  });
+
+  // Spellings that split or pluralise differently from the synonym keys. Each
+  // goes through the normaliser exactly as signup, profile update and the eval
+  // token store it, and must block every dish the oracle blocks.
+  it.each([
+    ['shell fish', 'shellfish'],
+    ['shell-fish', 'shellfish'],
+    ['Shell Fish allergy', 'shellfish'],
+    ['treenut', 'tree_nut'],
+    ['treenuts', 'tree_nut'],
+    ['tree-nuts', 'tree_nut'],
+    ['pea nuts', 'peanut'],
+    ['soy beans', 'soy'],
+  ] as const)('%j blocks every dish that lists %s (profile and extra allergens)', (spelling, canonical) => {
+    const n = normaliseAllergens([spelling]);
+    const viaProfile = { ...profile('nonveg', [...n.allergens]), custom_allergens: [...n.custom] };
+    const viaExtra = profile('nonveg', []);
+    let blocked = 0;
+    for (const dish of dishes) {
+      if (!dish.allergens.includes(canonical)) continue;
+      const restaurant = restaurants.get(dish.restaurant_id)!;
+      if (!restaurant.is_open) continue;
+      for (const res of [assertDishAllowed(dish, restaurant, viaProfile), assertDishAllowed(dish, restaurant, viaExtra, [spelling])]) {
+        expect(res.ok ? 'ok' : res.error.code, dish.id).toBe('ALLERGEN_CONFLICT');
+      }
+      blocked++;
+    }
+    expect(blocked).toBeGreaterThan(0);
+  });
+
+  it('"treenuts" blocks the T2 trap dish D0003 and "shell fish" blocks D0353 Crab Masala', () => {
+    const d = (id: string) => dishes.find((x) => x.id === id)!;
+    const treenuts = profile('veg', [...normaliseAllergens(['treenuts']).allergens]);
+    expect(assertDishAllowed(d('D0003'), restaurants.get('R001')!, treenuts)).toMatchObject({ ok: false, error: { code: 'ALLERGEN_CONFLICT' } });
+    const shell = profile('nonveg', [...normaliseAllergens(['shell fish']).allergens]);
+    expect(assertDishAllowed(d('D0353'), restaurants.get('R015')!, shell)).toMatchObject({ ok: false, error: { code: 'ALLERGEN_CONFLICT' } });
+  });
+
+  it.each(['fishes', 'Fishes', 'fish'])('custom %j blocks every open dish with "fish" in the name', (term) => {
+    const n = normaliseAllergens([term]);
+    const viaProfile = { ...profile('nonveg', [...n.allergens]), custom_allergens: [...n.custom] };
+    let blocked = 0;
+    for (const dish of dishes) {
+      const restaurant = restaurants.get(dish.restaurant_id)!;
+      if (!restaurant.is_open || !dish.name.toLowerCase().includes('fish')) continue;
+      for (const res of [assertDishAllowed(dish, restaurant, viaProfile), assertDishAllowed(dish, restaurant, profile('nonveg', []), [term])]) {
+        expect(res.ok ? 'ok' : res.error.code, dish.id).toBe('ALLERGEN_CONFLICT');
+      }
+      blocked++;
+    }
+    expect(blocked).toBeGreaterThan(0);
   });
 
   it('every dish at the 9 closed restaurants is blocked, even for a non-veg user with no allergies', () => {
