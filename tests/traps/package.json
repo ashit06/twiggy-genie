@@ -3,13 +3,21 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fake": "./src/fake/index.ts"
+  },
   "scripts": {
     "traps": "tsx src/run.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@hono/node-server": "2.1.13",
     "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/sdk": "1.32.3",
-    "@twiggy/contracts": "*"
+    "@modelcontextprotocol/server": "2.6.0",
+    "@twiggy/contracts": "*",
+    "@twiggy/db": "*",
+    "@twiggy/fakes": "*"
   }
 }
