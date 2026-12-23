@@ -24,7 +24,10 @@ import { decideAskOrAct, type Decision, type RestaurantLookup } from './decide';
 import { IntentSchema, detectLanguage, mergeIntents, parseIntentRules, type Intent } from './intent';
 import type { McpConnector, ToolCallResult, ToolSession } from './mcp-client';
 import { buildInstructions, cartSummary, extractionPrompt, type TurnContext } from './prompt';
+import { safeModelErrorFields } from './llm-errors';
 import { computeCost, providerCostOf, type ModelChain, type ResolvedModel } from './providers';
+import type { Timers } from './rate-limiter';
+import { isModelBusy, ModelRouter, type WaitNotice } from './resilient-model';
 import type { Conversation, ConversationStore, MessagePart } from './store';
 import { computeUsual, rankByCuisine, timeOfDayHint } from './suggest';
 import { traceRestaurants, toolSummary } from './trace';
@@ -55,14 +58,29 @@ export interface GenieDeps {
   /** Time limit for the structured intent call; the rule parser is used when it runs out. */
   extractTimeoutMs?: number;
   historyLimit?: number;
+  /**
+   * Per-call resilience (resilient-model.ts): the most a turn waits in total
+   * for a rate-limited model, and optional client-side pacing per model.
+   */
+  resilience?: { maxWaitMs?: number; maxRpm?: number | null; timers?: Timers };
+  /** Log sink. Callers must only ever receive the safe fields built here, never prompts, bodies or keys. */
   log?: (message: string, details?: Record<string, unknown>) => void;
 }
+
+/** Trace step shown while Genie waits for a rate-limited model (a tool-start/tool-end pair, not a tool). */
+export const MODEL_WAIT_STEP = 'waiting_for_ai';
+const WAIT_NOTICE_MIN_MS = 1000;
 
 export type Emit = (event: ChatStreamEvent) => void;
 
 export interface TurnUser {
   userId: string;
   isEval: boolean;
+}
+
+export interface TurnOptions {
+  /** Aborts the turn's model calls and any wait (for example when the client disconnects). */
+  signal?: AbortSignal;
 }
 
 type ModelToolResult = Record<string, unknown>;
@@ -90,6 +108,8 @@ class Turn {
   providerCost = 0;
   sawProviderCost = false;
   usedModel: ResolvedModel | null = null;
+  /** Every model that answered a call this turn, in order of first use. */
+  readonly servedLabels: string[] = [];
   readonly started: number;
 
   constructor(
@@ -100,6 +120,7 @@ class Turn {
     private readonly sink: Emit,
     /** Arrival number of the request this turn answers (see Genie.arrivals). */
     readonly arrival: number = 0,
+    readonly signal?: AbortSignal,
   ) {
     this.started = Date.now();
   }
@@ -185,6 +206,30 @@ class Turn {
     return result;
   }
 
+  served(model: ResolvedModel): void {
+    this.usedModel = model;
+    if (!this.servedLabels.includes(model.label)) this.servedLabels.push(model.label);
+  }
+
+  /** A visible trace step while a model call waits for a rate limit to pass, so the screen is never dead. */
+  waitStarted(notice: WaitNotice): ((end: { ok: boolean; waitedMs: number }) => void) | undefined {
+    if (notice.ms < WAIT_NOTICE_MIN_MS) return undefined;
+    const callId = this.deps.ids.id('call');
+    const seconds = Math.ceil(notice.ms / 1000);
+    const why = notice.reason === 'pacing' ? 'pacing its requests' : notice.reason === 'overloaded' ? 'overloaded' : 'at its rate limit';
+    this.emit({ type: 'tool-start', call_id: callId, name: MODEL_WAIT_STEP, args: { model: notice.model, reason: notice.reason, seconds } });
+    return ({ ok, waitedMs }) =>
+      this.emit({
+        type: 'tool-end',
+        call_id: callId,
+        name: MODEL_WAIT_STEP,
+        ok,
+        ms: waitedMs,
+        summary: ok ? `Genie's AI was ${why}; waited ${Math.round(waitedMs / 1000)} s` : `Genie's AI is still ${why}`,
+        error_code: ok ? null : 'RATE_LIMITED',
+      });
+  }
+
   addUsage(input: number | undefined, output: number | undefined, metadata: unknown): void {
     this.tokens.input += input ?? 0;
     this.tokens.output += output ?? 0;
@@ -203,7 +248,7 @@ class Turn {
       tokens: { input: this.tokens.input, output: this.tokens.output, total },
       cost: computeCost(this.tokens, this.deps.price ?? null, this.sawProviderCost ? this.providerCost : null),
       ms: Date.now() - this.started,
-      model: this.usedModel.label,
+      model: this.servedLabels.length > 1 ? this.servedLabels.join(' + ') : this.usedModel.label,
     });
   }
 }
@@ -221,8 +266,13 @@ export class Genie {
    */
   private arrivals = 0;
   private readonly secondCardAt = new Map<string, number>();
+  /** Shared by every turn in the process: cooldowns and pacing are per model, not per user. */
+  private readonly router: ModelRouter | null;
 
-  constructor(private readonly deps: GenieDeps) {}
+  constructor(private readonly deps: GenieDeps) {
+    const models = [deps.models.primary.ok ? deps.models.primary.value : null, deps.models.fallback].filter((m): m is ResolvedModel => m !== null);
+    this.router = models.length ? new ModelRouter(models, { ...deps.resilience, log: deps.log }) : null;
+  }
 
   /** Whether any model is usable. With none, chat answers LLM_UNAVAILABLE (no silent mock). */
   modelAvailable(): boolean {
@@ -251,15 +301,15 @@ export class Genie {
   }
 
   /** POST /api/chat. Always emits start first and done last. */
-  async chat(user: TurnUser, conversationId: string, text: string, emit: Emit): Promise<void> {
+  async chat(user: TurnUser, conversationId: string, text: string, emit: Emit, opts: TurnOptions = {}): Promise<void> {
     const arrival = ++this.arrivals;
-    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'message', text }, arrival));
+    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'message', text }, arrival, opts.signal));
   }
 
   /** POST /api/chat/confirm: the Confirm button, same path as a typed yes, bound to the card's id. */
-  async confirm(user: TurnUser, conversationId: string, confirmationId: string, emit: Emit): Promise<void> {
+  async confirm(user: TurnUser, conversationId: string, confirmationId: string, emit: Emit, opts: TurnOptions = {}): Promise<void> {
     const arrival = ++this.arrivals;
-    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'confirm', confirmationId }, arrival));
+    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'confirm', confirmationId }, arrival, opts.signal));
   }
 
   private async run(
@@ -268,6 +318,7 @@ export class Genie {
     emit: Emit,
     input: { kind: 'message'; text: string } | { kind: 'confirm'; confirmationId: string },
     arrival: number,
+    signal?: AbortSignal,
   ) {
     const conversation = await this.deps.store.get(user.userId, conversationId);
     const messageId = this.deps.ids.id('msg');
@@ -277,7 +328,7 @@ export class Genie {
       emit({ type: 'done', conversation_id: conversationId, message_id: messageId });
       return;
     }
-    const turn = new Turn(this.deps, user, conversation, messageId, emit, arrival);
+    const turn = new Turn(this.deps, user, conversation, messageId, emit, arrival, signal);
     const userText = input.kind === 'message' ? input.text : 'Confirm';
     const userParts: MessagePart[] = [{ type: 'text', text: userText }];
     if (input.kind === 'confirm') userParts.push({ type: 'event', event: { type: 'confirm', confirmation_id: input.confirmationId } });
@@ -288,7 +339,7 @@ export class Genie {
       if (input.kind === 'confirm') await this.confirmTurn(turn, input.confirmationId);
       else await this.messageTurn(turn, input.text, turnNo, history);
     } catch (error) {
-      this.deps.log?.('turn failed', { message: error instanceof Error ? error.message.slice(0, 300) : String(error) });
+      this.deps.log?.('turn failed', { error: error instanceof Error ? error.name : typeof error });
       turn.emit({ type: 'error', code: 'INTERNAL', message: 'Something went wrong on our side. Your cart is kept; please try again.', retryable: true });
     } finally {
       await turn.close();
@@ -442,6 +493,9 @@ export class Genie {
     else if (text.trim().split(/\s+/).length >= 4) state.language = 'en';
 
     // LLD 8.2 steps 1 and 2: consent is code, not the model.
+    // The preview shown before this message. It stays confirmable if this turn
+    // fails on the model before anything touched the cart (see modelTurn).
+    let previousPending: AgentState['pending'] = null;
     if (pending) {
       const consent = classifyConsent(text);
       if (consent === 'YES') return this.placePending(turn);
@@ -449,6 +503,7 @@ export class Genie {
       // button and a later "yes" still work.
       if (consent === 'OTHER' && !this.modelAvailable()) return this.unavailable(turn);
       state.pending = null;
+      if (consent === 'OTHER') previousPending = pending;
       if (consent === 'NO') {
         turn.say(t(state.language, "Okay, I won't place it. Your cart is still there. What would you like to change?", 'Theek hai, order nahi kiya. Cart waisa hi hai. Kya badalna hai?'));
         return;
@@ -514,7 +569,7 @@ export class Genie {
     state.constraints = nextConstraints(state.constraints, intent, { profileDiet: profile.diet, target });
 
     if (intent.kind === 'usual') return this.usualTurn(turn, intent.replace_cart);
-    await this.modelTurn(turn, { text, intent, decision, cart, profile, lookup, hint, history });
+    await this.modelTurn(turn, { text, intent, decision, cart, profile, lookup, hint, history, previousPending });
   }
 
   private unavailable(turn: Turn): void {
@@ -528,21 +583,23 @@ export class Genie {
 
   private async extractIntent(turn: Turn, text: string, cart: Cart, history: string[]): Promise<Intent> {
     const rules = parseIntentRules(text, { cartLines: cart.items.length });
-    const resolved = this.deps.models.primary.ok ? this.deps.models.primary.value : this.deps.models.fallback;
-    if (!resolved) return rules;
+    if (!this.router) return rules;
+    // Extraction is optional: it never waits for a busy model (maxWaitMs 0).
+    // A rate-limited primary hands it to a free fallback; with none free the
+    // rule parser answers, and no request is spent.
+    const timeout = AbortSignal.timeout(this.deps.extractTimeoutMs ?? 8000);
     try {
       const result = await generateText({
-        model: resolved.model,
+        model: this.router.model({ maxWaitMs: 0, onServed: (m) => turn.served(m) }),
         output: Output.object({ schema: IntentSchema }),
         prompt: extractionPrompt(text, cart, history),
         maxRetries: 0,
-        abortSignal: AbortSignal.timeout(this.deps.extractTimeoutMs ?? 8000),
+        abortSignal: turn.signal ? AbortSignal.any([timeout, turn.signal]) : timeout,
       });
-      turn.usedModel ??= resolved;
       turn.addUsage(result.usage.inputTokens, result.usage.outputTokens, result.providerMetadata);
       return mergeIntents(rules, IntentSchema.parse(result.output));
     } catch (error) {
-      this.deps.log?.('intent extraction fell back to rules', { message: error instanceof Error ? error.message.slice(0, 200) : String(error) });
+      this.deps.log?.('intent extraction fell back to rules', safeModelErrorFields(error, null));
       return rules;
     }
   }
@@ -617,6 +674,7 @@ export class Genie {
       lookup: RestaurantLookup | null;
       hint: ReturnType<typeof timeOfDayHint>;
       history: Awaited<ReturnType<ConversationStore['listMessages']>>;
+      previousPending: AgentState['pending'];
     },
   ) {
     const state = turn.state;
@@ -651,7 +709,7 @@ export class Genie {
     let feedbackGiven = false;
     let spiceRelaxed = false;
     let locked = false;
-    let toolsRan = 0;
+    let cartTouched = false;
 
     const policyCall = async (name: ToolName, raw: Record<string, unknown>, callId: string): Promise<ToolCallResult> => {
       const args: Record<string, unknown> = { ...raw };
@@ -679,7 +737,7 @@ export class Genie {
       if (name === 'place_order') {
         return turn.refuse(name, args, domainError('CONFIRMATION_REQUIRED', 'Genie cannot place orders; the user confirms the preview.'), callId);
       }
-      toolsRan++;
+      if (name === 'add_to_cart' || name === 'update_cart' || name === 'preview_order' || name === 'cancel_order') cartTouched = true;
       const res = await turn.call(name, args, { callId });
       if (!res.ok) return res;
       const v = res.value;
@@ -732,65 +790,84 @@ export class Genie {
     }
 
     const messages = this.toModelMessages(ctx.history, ctx.text);
-    const candidates = [this.deps.models.primary.ok ? this.deps.models.primary.value : null, this.deps.models.fallback].filter((m): m is ResolvedModel => m !== null);
+    const router = this.router!;
 
+    // One streamText for the whole turn. Resilience is per model call inside
+    // the router: a step that hits a rate limit before producing output moves
+    // to the other model or waits; a step never replays after output, so no
+    // tool runs twice. maxRetries 0: the router does all retrying.
     let lastFinish: string | undefined;
     let steps = 0;
     let finalStepText = '';
     let failure: unknown = null;
-    for (const resolved of candidates) {
-      failure = null;
-      const before = turn.reply.length;
-      const result = streamText({
-        model: resolved.model,
-        instructions: buildInstructions(turnContext(null)),
-        messages,
-        tools,
-        maxRetries: 1,
-        stopWhen: isStepCount(MAX_AGENT_STEPS),
-        prepareStep: () => (locked ? { activeTools: [], toolChoice: 'none' as const } : undefined),
-      });
-      turn.usedModel = resolved;
-      try {
-        for await (const part of result.fullStream) {
-          switch (part.type) {
-            case 'text-delta':
-              finalStepText += part.text;
-              turn.delta(part.text);
-              break;
-            case 'start-step':
-              finalStepText = '';
-              break;
-            case 'finish-step':
-              steps++;
-              lastFinish = part.finishReason;
-              turn.addUsage(part.usage.inputTokens, part.usage.outputTokens, part.providerMetadata);
-              if (turn.reply.length && !/\s$/.test(turn.reply) && part.finishReason === 'tool-calls') turn.delta(' ');
-              break;
-            case 'error':
-              failure = part.error;
-              break;
-            default:
-              break;
-          }
+    const result = streamText({
+      model: router.model({ onServed: (m) => turn.served(m), onWait: (n) => turn.waitStarted(n) }),
+      instructions: buildInstructions(turnContext(null)),
+      messages,
+      tools,
+      maxRetries: 0,
+      ...(turn.signal ? { abortSignal: turn.signal } : {}),
+      stopWhen: isStepCount(MAX_AGENT_STEPS),
+      prepareStep: () => (locked ? { activeTools: [], toolChoice: 'none' as const } : undefined),
+      // Without onError the SDK prints the whole error object, request body
+      // (the prompt) included. Only safe fields are logged.
+      onError: ({ error }) => this.deps.log?.('model stream error', safeModelErrorFields(error, turn.usedModel?.label ?? null)),
+    });
+    try {
+      for await (const part of result.fullStream) {
+        switch (part.type) {
+          case 'text-delta':
+            finalStepText += part.text;
+            turn.delta(part.text);
+            break;
+          case 'start-step':
+            finalStepText = '';
+            break;
+          case 'finish-step':
+            steps++;
+            lastFinish = part.finishReason;
+            turn.addUsage(part.usage.inputTokens, part.usage.outputTokens, part.providerMetadata);
+            if (turn.reply.length && !/\s$/.test(turn.reply) && part.finishReason === 'tool-calls') turn.delta(' ');
+            break;
+          case 'error':
+            failure = part.error;
+            break;
+          default:
+            break;
         }
-      } catch (error) {
-        failure = error;
       }
-      if (!failure) break;
-      this.deps.log?.('model call failed', { model: resolved.label, message: failure instanceof Error ? failure.message.slice(0, 300) : String(failure) });
-      // Fall back only when nothing happened yet, so no tool runs twice.
-      const untouched = toolsRan === 0 && turn.reply.length === before;
-      if (!untouched) break;
+    } catch (error) {
+      failure = error;
     }
 
     if (failure) {
-      turn.emit({
-        type: 'error',
-        code: 'LLM_UNAVAILABLE',
-        message: "Genie couldn't reach its AI model just now. Your cart is kept; please try again in a moment.",
-        retryable: true,
-      });
+      // Nothing changed the cart: the preview shown before this message is still the latest and still confirmable.
+      const keepPreview = !cartTouched && !latestPreview && ctx.previousPending !== null;
+      if (keepPreview) state.pending = ctx.previousPending;
+      const previewNote = keepPreview
+        ? t(state.language, ' Your last preview is still valid: reply "yes" or tap Confirm to place it.', ' Aapka pichhla preview abhi bhi valid hai: "haan" likhiye ya Confirm dabaiye.')
+        : '';
+      if (isModelBusy(failure)) {
+        const secs = failure.retryAfterMs !== null ? Math.max(1, Math.ceil(failure.retryAfterMs / 1000)) : null;
+        turn.emit({
+          type: 'error',
+          code: 'RATE_LIMITED',
+          message:
+            t(
+              state.language,
+              `Genie is busy right now: its AI service has reached its request limit. Your cart is kept.${previewNote} Please try again ${secs ? `in about ${secs} seconds` : 'in a minute'}.`,
+              `Genie abhi busy hai: AI service ki request limit poori ho gayi hai. Aapka cart safe hai.${previewNote} ${secs ? `Lagbhag ${secs} second baad` : 'Ek minute baad'} phir try kijiye.`,
+            ),
+          retryable: true,
+        });
+      } else {
+        turn.emit({
+          type: 'error',
+          code: 'LLM_UNAVAILABLE',
+          message: `Genie couldn't reach its AI model just now. Your cart is kept.${previewNote} Please try again in a moment.`,
+          retryable: true,
+        });
+      }
     }
 
     if (steps >= MAX_AGENT_STEPS && lastFinish === 'tool-calls' && !finalStepText.trim()) {

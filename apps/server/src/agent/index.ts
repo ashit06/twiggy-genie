@@ -4,19 +4,21 @@ import type { AppEnv } from '../http/types';
 import { createMcpApp } from '../mcp';
 import { Genie, type GenieDeps } from './genie';
 import { httpMcpConnector, type McpConnector } from './mcp-client';
-import { parsePrice, resolveModels } from './providers';
+import { parsePrice, parseResilience, resolveModels } from './providers';
 import { DbConversationStore, MemoryConversationStore, type ConversationStore } from './store';
 
 // Owner: lane E. Genie agent: MCP client to our own /mcp, turn algorithm
 // (LLD 8.2), classifyConsent, decideAskOrAct, providers from env.
 
 export { Genie } from './genie';
-export type { Emit, GenieDeps, TurnUser } from './genie';
+export type { Emit, GenieDeps, TurnOptions, TurnUser } from './genie';
+export { MODEL_WAIT_STEP } from './genie';
+export { ModelRouter, ModelBusyError } from './resilient-model';
 export { classifyConsent } from './consent';
 export { decideAskOrAct } from './decide';
 export { parseIntentRules } from './intent';
 export { createMockModel, MOCK_MODEL_ID } from './mock-model';
-export { resolveModel, resolveModels, PROVIDERS } from './providers';
+export { resolveModel, resolveModels, parseResilience, PROVIDERS } from './providers';
 export { DbConversationStore, MemoryConversationStore } from './store';
 
 /**
@@ -36,6 +38,10 @@ export interface AgentEnv {
   LLM_BASE_URL?: string;
   LLM_FALLBACK_BASE_URL?: string;
   LLM_PRICE_PER_MTOK?: string;
+  /** Client-side pacing: requests per minute per model. Unset or 0 = off. */
+  LLM_MAX_RPM?: string;
+  /** Longest total wait in one turn for a rate-limited model, in seconds. Default 45. */
+  LLM_MAX_WAIT_SECONDS?: string;
 }
 
 /** Conversations live in Postgres with the real services; with the in-memory fakes (no users rows in the database) they live in memory. */
@@ -61,6 +67,7 @@ export function createGenie(container: Container, overrides: Partial<GenieDeps> 
     clock: container.clock,
     ids: container.ids,
     price: parsePrice(env.LLM_PRICE_PER_MTOK),
+    resilience: parseResilience(env),
     log: (message, details) => console.error(`[genie] ${message}`, details ?? {}),
     ...overrides,
   });
