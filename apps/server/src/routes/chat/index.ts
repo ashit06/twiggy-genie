@@ -45,7 +45,8 @@ function streamTurn(run: (emit: Emit) => Promise<void>, conversationId: string):
       try {
         await run(emit);
       } catch (error) {
-        console.error('[chat] turn crashed', error instanceof Error ? error.message.slice(0, 300) : error);
+        // Class only: a driver message can carry query parameters, i.e. user data.
+        console.error('[chat] turn crashed', error instanceof Error ? error.constructor.name || error.name : typeof error);
         if (!started) emit({ type: 'start', conversation_id: conversationId, message_id: 'msg_error' });
         if (!done) {
           emit({ type: 'error', code: 'INTERNAL', message: 'Something went wrong on our side. Your cart is kept; please try again.', retryable: true });

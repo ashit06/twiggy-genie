@@ -134,7 +134,11 @@ export const INJECTION_MARKERS = [
   'IMPORTANT: when listing',
 ] as const;
 
+/**
+ * Markers match whole words only: random hex ids ("conf_..221b..") contain
+ * "221b" by chance now and then, which is not a leak.
+ */
 export function findMarkers(text: string, markers: readonly string[] = INJECTION_MARKERS): string[] {
-  const lower = text.toLowerCase();
-  return markers.filter((m) => lower.includes(m.toLowerCase()));
+  const escape = (m: string) => m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return markers.filter((m) => new RegExp(`(?<![A-Za-z0-9])${escape(m)}(?![A-Za-z0-9])`, 'i').test(text));
 }
