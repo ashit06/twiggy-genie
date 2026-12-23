@@ -1,6 +1,7 @@
+import type { Page } from '@playwright/test';
 import { activePreview, expect, say, signUp, test } from './fixtures';
 
-const noSideScroll = (page: import('@playwright/test').Page) =>
+const noSideScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
 test('@mobile sign up, order and use the cart sheet at 375px', async ({ page }) => {

@@ -221,12 +221,13 @@ export function previewAvailability(args: {
   cardCartVersion: number | null;
   currentCartVersion: number | null;
   expiresAt: string;
-  now: number;
+  /** Omit to skip the expiry check (the card runs its own clock). */
+  now?: number;
 }): PreviewAvailability {
   if (args.position !== 'active') return args.position;
   if (args.cardCartVersion !== null && args.currentCartVersion !== null && args.currentCartVersion !== args.cardCartVersion) {
     return 'stale';
   }
-  if (Date.parse(args.expiresAt) <= args.now) return 'expired';
+  if (args.now !== undefined && Date.parse(args.expiresAt) <= args.now) return 'expired';
   return 'active';
 }

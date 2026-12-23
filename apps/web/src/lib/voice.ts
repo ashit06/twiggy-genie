@@ -91,7 +91,7 @@ export function speakable(markdown: string): string {
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/[*_`#>~|]/g, '')
-    .replace(/₹\s?(\d[\d,]*)/g, '$1 rupees')
+    .replace(/₹\s?(\d+(?:,\d+)*)/g, '$1 rupees')
     .replace(/\s+/g, ' ')
     .trim();
 }

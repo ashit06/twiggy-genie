@@ -1,4 +1,4 @@
-import type { Cart } from '@twiggy/contracts';
+import type { Cart, ChatStreamEvent } from '@twiggy/contracts';
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../lib/api';
 import { chatReducer, initialChatState, type ChatState, type UserMessage } from '../lib/chat-model';
@@ -86,7 +86,7 @@ export function ChatProvider({ userId, children }: { userId: string; children: R
   useEffect(() => () => abort.current?.abort(), []);
 
   const run = useCallback(
-    async (text: string, via: UserMessage['via'], stream: (signal: AbortSignal) => AsyncGenerator<import('@twiggy/contracts').ChatStreamEvent>) => {
+    async (text: string, via: UserMessage['via'], stream: (signal: AbortSignal) => AsyncGenerator<ChatStreamEvent>) => {
       if (stateRef.current.busy) return;
       const pendingId = localId('a_');
       dispatch({ type: 'user', id: localId('u_'), text, via, pendingId });

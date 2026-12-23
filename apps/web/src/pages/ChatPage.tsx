@@ -265,7 +265,6 @@ function MessageView({
               cardCartVersion: p.cartVersion,
               currentCartVersion: cartVersion,
               expiresAt: p.preview.expires_at,
-              now: Date.now(),
             });
             return (
               <PreviewCard

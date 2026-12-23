@@ -1,15 +1,28 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from 'react-router';
 import { BagIcon, ChatIcon, PlugIcon, UserIcon } from './components/Icons';
 import { LogoMark } from './components/Logo';
 import { AuthPage } from './pages/AuthPage';
 import { ChatPage } from './pages/ChatPage';
-import { ConnectPage } from './pages/ConnectPage';
-import { OrderDetailPage, OrdersPage } from './pages/OrdersPage';
-import { ProfilePage } from './pages/ProfilePage';
 import { AuthProvider, useAuth } from './state/auth';
 import { ChatProvider } from './state/chat';
 import { ToastProvider } from './state/toast';
 import { DIET_LABEL } from './lib/format';
+
+// Secondary screens load on demand; the chat screen ships in the first chunk.
+const ConnectPage = lazy(() => import('./pages/ConnectPage').then((m) => ({ default: m.ConnectPage })));
+const OrdersPage = lazy(() => import('./pages/OrdersPage').then((m) => ({ default: m.OrdersPage })));
+const OrderDetailPage = lazy(() => import('./pages/OrdersPage').then((m) => ({ default: m.OrderDetailPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+
+function PageFallback() {
+  return (
+    <div className="center-state" role="status">
+      <span className="spinner" aria-hidden="true" />
+      <span className="visually-hidden">Loading</span>
+    </div>
+  );
+}
 
 const NAV = [
   { to: '/', label: 'Chat', icon: ChatIcon, end: true },
@@ -101,6 +114,7 @@ function Shell() {
         </div>
       </header>
       <main id="main" className="main" tabIndex={-1}>
+        <Suspense fallback={<PageFallback />}>
         <Routes>
           <Route path="/" element={<ChatPage />} />
           <Route path="/orders" element={<OrdersPage />} />
@@ -109,6 +123,7 @@ function Shell() {
           <Route path="/connect" element={<ConnectPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </main>
       <nav className="bottom-nav" aria-label="Main, mobile">
         {NAV.map(({ to, label, icon: Icon, end }) => (
