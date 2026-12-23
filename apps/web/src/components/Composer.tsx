@@ -19,6 +19,12 @@ export function Composer({
   const [text, setText] = useState('');
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [heldNote, setHeldNote] = useState(false);
+  // The recogniser calls back later, so it reads busy through a ref, not the closure.
+  const busyRef = useRef(busy);
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
   const listener = useRef<Listener | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const [mic] = useState(canListen);
@@ -35,6 +41,7 @@ export function Composer({
     if (!t || busy) return;
     onSend(t, 'typed');
     setText('');
+    setHeldNote(false);
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -50,9 +57,17 @@ export function Composer({
       return;
     }
     setVoiceError(null);
+    setHeldNote(false);
     const l = listen({
       onInterim: (t) => setText(t),
       onFinal: (t) => {
+        // While a reply is still streaming nothing can be sent, so keep the
+        // words in the box and say so, instead of dropping them.
+        if (busyRef.current) {
+          setText(t);
+          setHeldNote(true);
+          return;
+        }
         setText('');
         onSend(t, 'voice');
       },
@@ -73,6 +88,10 @@ export function Composer({
       {voiceError ? (
         <p className="composer-note field-error" role="alert">
           {voiceError}
+        </p>
+      ) : heldNote ? (
+        <p className="composer-note" role="status">
+          Genie is still replying. Your words are in the box; send them when it finishes.
         </p>
       ) : listening ? (
         <p className="composer-note" role="status">

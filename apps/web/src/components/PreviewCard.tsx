@@ -1,11 +1,11 @@
 import type { Profile, PreviewOrderOutput } from '@twiggy/contracts';
 import { useEffect, useState } from 'react';
-import type { PreviewAvailability } from '../lib/chat-model';
+import { hasProfileConflict, profileConflicts, type PreviewAvailability } from '../lib/chat-model';
 import { allergenLabel, countdown, rupees } from '../lib/format';
 import { DietMark, JainBadge } from './DietMark';
 import { AlertIcon, CheckIcon, ClockIcon, PinIcon, ShieldIcon } from './Icons';
 
-const STATE_NOTE: Record<Exclude<PreviewAvailability, 'active'>, string> = {
+const STATE_NOTE: Record<Exclude<PreviewAvailability, 'active' | 'blocked'>, string> = {
   superseded: 'Replaced by a newer preview below.',
   ordered: 'Ordered.',
   stale: 'Your cart changed after this preview. Ask Genie for a fresh one.',
@@ -49,12 +49,23 @@ export function PreviewCard({
   const itemCount = preview.items.reduce((s, i) => s + i.quantity, 0);
   const contains = [...new Set(preview.items.flatMap((i) => i.allergens))];
   const notVerifiable = preview.warnings.find((w) => w.code === 'ALLERGEN_NOT_VERIFIABLE');
-  const known = profile.allergens.map(allergenLabel);
-  const custom = profile.custom_allergens.map(allergenLabel);
-  const profileAllergens = [...known, ...custom];
-  const allergenLine = [known.length ? `Free of ${known.join(', ')}` : null, custom.length ? `${custom.join(', ')}: checked by dish name only` : null]
+  // The tile is built from the items on this card checked against the profile
+  // as it is now, never from the profile alone, so it cannot call a dish
+  // "free of" something it contains.
+  const conflicts = profileConflicts(preview.items, profile);
+  const conflicted = hasProfileConflict(conflicts);
+  const free = profile.allergens.filter((a) => !contains.includes(a)).map(allergenLabel);
+  const custom = profile.custom_allergens.filter((c) => !conflicts.custom.includes(c)).map(allergenLabel);
+  const profileAllergens = [...profile.allergens, ...profile.custom_allergens];
+  const allergenLine = [free.length ? `Free of ${free.join(', ')}` : null, custom.length ? `${custom.join(', ')}: checked by dish name only` : null]
     .filter(Boolean)
     .join(' · ');
+  const conflictReasons = [
+    ...conflicts.allergens.map((a) => `contains ${allergenLabel(a)}`),
+    ...conflicts.custom.map((c) => `a dish name matches ${allergenLabel(c)}`),
+    ...conflicts.diet.map((n) => `${n} does not fit your diet`),
+  ];
+  const conflictText = conflictReasons.join('; ');
   const titleId = `pv-${preview.confirmation_id}-${stage}`;
 
   return (
@@ -84,7 +95,7 @@ export function PreviewCard({
             <ClockIcon width={14} height={14} /> {countdown(msLeft)}
           </span>
         ) : (
-          <span className={`pill ${state === 'ordered' ? 'pill-leaf' : ''}`}>{state === 'ordered' ? 'Ordered' : state === 'expired' ? 'Expired' : 'Not active'}</span>
+          <span className={`pill ${state === 'ordered' ? 'pill-leaf' : state === 'blocked' ? 'pill-danger' : ''}`}>{state === 'ordered' ? 'Ordered' : state === 'expired' ? 'Expired' : state === 'blocked' ? 'Blocked' : 'Not active'}</span>
         )}
       </header>
 
@@ -104,13 +115,25 @@ export function PreviewCard({
           <dd className="glance-address" data-testid="preview-address">{preview.delivery_address.text}</dd>
           <span className="glance-sub">{preview.delivery_address.city}</span>
         </div>
-        <div className={notVerifiable ? 'glance-warn' : 'glance-safe'}>
+        <div className={conflicted ? 'glance-danger' : notVerifiable ? 'glance-warn' : 'glance-safe'}>
           <dt><ShieldIcon width={15} height={15} /> Allergens</dt>
           <dd data-testid="preview-allergens">
-            {profileAllergens.length ? (notVerifiable ? 'Checked, with a caveat' : 'Checked for you') : 'None on your profile'}
+            {conflicted
+              ? 'Does not fit your profile'
+              : profileAllergens.length
+                ? notVerifiable
+                  ? 'Checked, with a caveat'
+                  : 'Checked for you'
+                : 'None on your profile'}
           </dd>
           <span className="glance-sub">
-            {profileAllergens.length ? allergenLine : contains.length ? `Contains ${contains.map(allergenLabel).join(', ')}` : 'No listed allergens'}
+            {conflicted
+              ? conflictText.charAt(0).toUpperCase() + conflictText.slice(1)
+              : profileAllergens.length
+                ? allergenLine
+                : contains.length
+                  ? `Contains ${contains.map(allergenLabel).join(', ')}`
+                  : 'No listed allergens'}
           </span>
         </div>
       </dl>
@@ -161,7 +184,11 @@ export function PreviewCard({
           </button>
         </div>
       ) : (
-        <p className="preview-note small">{STATE_NOTE[state]}</p>
+        <p className="preview-note small">
+          {state === 'blocked'
+            ? `Your profile changed after this preview and it no longer fits: ${conflictText}. Ask Genie for a fresh one.`
+            : STATE_NOTE[state]}
+        </p>
       )}
     </section>
   );

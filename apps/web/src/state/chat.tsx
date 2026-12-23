@@ -31,9 +31,22 @@ function loadTranscript(userId: string): ChatState {
   try {
     const s = JSON.parse(saved) as ChatState;
     // A reply cut off by the refresh is shown as interrupted, never as still streaming.
+    // Running tools in it are marked as not finished. A cut-off confirmation
+    // may still have placed the order on the server, so it says where to look.
     const messages = s.messages.map((m) =>
       m.role === 'assistant' && m.status === 'streaming'
-        ? { ...m, status: 'error' as const, error: { code: 'NETWORK' as const, message: 'This reply was interrupted.', retryable: true } }
+        ? {
+            ...m,
+            status: 'error' as const,
+            tools: m.tools.map((t) => (t.state === 'running' ? { ...t, state: 'error' as const, errorCode: null, summary: t.summary ?? 'Did not finish' } : t)),
+            error: {
+              code: 'NETWORK' as const,
+              message: m.canRetry
+                ? 'This reply was interrupted by a page refresh.'
+                : 'This reply was interrupted by a page refresh. Check Orders to see whether the order went through before confirming again.',
+              retryable: true,
+            },
+          }
         : m,
     );
     return { ...s, messages, busy: false, cart: null };
@@ -60,8 +73,11 @@ export function ChatProvider({ userId, children }: { userId: string; children: R
     stateRef.current = state;
   }, [state]);
 
+  // Saved on every change, including mid-stream, so a refresh during a reply
+  // (above all a confirmation) keeps the user's message and what arrived of
+  // the answer; loadTranscript marks that answer as interrupted.
   useEffect(() => {
-    if (!state.busy) sessionStorage.setItem(storageKey(userId), JSON.stringify({ ...state, cart: null }));
+    sessionStorage.setItem(storageKey(userId), JSON.stringify({ ...state, cart: null }));
   }, [state, userId]);
 
   useEffect(() => {

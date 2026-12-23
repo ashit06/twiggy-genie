@@ -1,6 +1,6 @@
-import type { Cart, ChatStreamEvent, PreviewOrderOutput } from '@twiggy/contracts';
+import type { Cart, CartItem, ChatStreamEvent, PreviewOrderOutput, Profile } from '@twiggy/contracts';
 import { describe, expect, it } from 'vitest';
-import { chatReducer, initialChatState, previewAvailability, previewPositions, type AssistantMessage, type ChatState } from '../src/lib/chat-model';
+import { chatReducer, initialChatState, previewAvailability, previewPositions, profileConflicts, toolOutcome, type AssistantMessage, type ChatState } from '../src/lib/chat-model';
 
 const cart = (version: number): Cart => ({ restaurant: null, items: [], total: 0, eta: null, version });
 const preview = (id: string): PreviewOrderOutput => ({
@@ -52,7 +52,7 @@ describe('chatReducer', () => {
     ]);
     expect(a.parts.map((p) => p.kind)).toEqual(['text', 'preview', 'text']);
     expect(a.parts[0]).toEqual({ kind: 'text', text: 'Here you go.' });
-    expect(a.parts[1]).toMatchObject({ kind: 'preview', cartVersion: 4 });
+    expect(a.parts[1]).toMatchObject({ kind: 'preview', preview: { confirmation_id: 'cnf_a' } });
     expect(a.usage).toEqual({ tokens: 3, ms: 900, model: 'm', cost: null });
     expect(s.cart?.version).toBe(4);
   });
@@ -114,11 +114,100 @@ describe('preview positions and availability', () => {
     expect(previewPositions(s.messages).get('a1:0')).toBe('superseded');
   });
 
-  it('a cart change after the preview makes it stale; past expiry makes it expired', () => {
-    const base = { position: 'active' as const, cardCartVersion: 3, currentCartVersion: 3, expiresAt: '2030-01-01T00:00:00Z', now: Date.parse('2029-12-31T23:59:00Z') };
+  const item = (over: Partial<CartItem> = {}): CartItem => ({
+    dish_id: 'D0001',
+    name: 'Kadai Paneer (Combo)',
+    unit_price: 300,
+    quantity: 1,
+    line_total: 300,
+    veg_type: 'veg',
+    jain_friendly: false,
+    spice_level: 2,
+    allergens: ['dairy'],
+    prep_minutes: 15,
+    ...over,
+  });
+  const address = { text: 'Home', city: 'Bengaluru' as const, lat: 12.97, lng: 77.59 };
+  const profile = (over: Partial<Profile> = {}): Profile => ({
+    user_id: 'usr_1',
+    diet: 'veg',
+    allergens: ['peanut'],
+    custom_allergens: [],
+    budget: null,
+    address,
+    updated_at: '2026-01-01T00:00:00.000Z',
+    ...over,
+  });
+  const pv = (items: CartItem[] = [item()]): PreviewOrderOutput => ({ ...preview('cnf_x'), items, delivery_address: address });
+  const cartOf = (items: CartItem[], version: number): Cart => ({
+    restaurant: { id: 'R001', name: 'Chaat Hub 1', city: 'Bengaluru', is_open: true },
+    items,
+    total: items.reduce((s, i) => s + i.line_total, 0),
+    eta: { prep: 15, travel: 20, total: 35 },
+    version,
+  });
+  const base = { position: 'active' as const, preview: pv(), cart: cartOf([item()], 3), profile: profile(), now: Date.parse('2029-12-31T23:59:00Z') };
+
+  it('a cart whose contents changed after the preview makes it stale; past expiry makes it expired', () => {
     expect(previewAvailability(base)).toBe('active');
-    expect(previewAvailability({ ...base, currentCartVersion: 4 })).toBe('stale');
+    expect(previewAvailability({ ...base, cart: cartOf([item({ quantity: 2, line_total: 600 })], 4) })).toBe('stale');
+    expect(previewAvailability({ ...base, cart: cartOf([], 4) })).toBe('stale');
+    expect(previewAvailability({ ...base, profile: profile({ address: { ...address, text: 'Office' } }) })).toBe('stale');
     expect(previewAvailability({ ...base, now: Date.parse('2030-01-01T00:00:01Z') })).toBe('expired');
     expect(previewAvailability({ ...base, position: 'superseded' })).toBe('superseded');
+  });
+
+  it('staleness follows cart contents, not the order of cart and preview events in a turn', () => {
+    // The server sends the cart event after the preview (e.g. once at the end of the turn).
+    let s = chatReducer(initialChatState, { type: 'cart', cart: cartOf([], 1) });
+    s = chatReducer(s, { type: 'user', id: 'u1', text: 'paneer', via: 'typed', pendingId: 'a1' });
+    s = run(s, 'a1', [
+      { type: 'start', conversation_id: 'c', message_id: 'm' },
+      { type: 'preview', stage: 'first', preview: pv() },
+      { type: 'cart', cart: cartOf([item()], 2) },
+      { type: 'done', conversation_id: 'c', message_id: 'm' },
+    ]);
+    const card = assistant(s).parts[0]!;
+    expect(card.kind).toBe('preview');
+    const at = (cart: Cart | null) => previewAvailability({ ...base, preview: card.kind === 'preview' ? card.preview : pv(), cart });
+    expect(at(s.cart)).toBe('active');
+    // A version bump with the same contents (an edit undone) matches the server hash, so the card stays valid.
+    expect(at(cartOf([item()], 9))).toBe('active');
+    // Before the first GET /api/cart answers, the card is not judged stale.
+    expect(at(null)).toBe('active');
+  });
+
+  it('a profile change that the items break blocks the card, before stale or expired', () => {
+    expect(previewAvailability({ ...base, profile: profile({ allergens: ['peanut', 'dairy'] }) })).toBe('blocked');
+    expect(previewAvailability({ ...base, profile: profile({ diet: 'jain' }) })).toBe('blocked');
+    expect(previewAvailability({ ...base, profile: profile({ custom_allergens: ['paneer'] }) })).toBe('blocked');
+    expect(previewAvailability({ ...base, cart: cartOf([], 5), profile: profile({ allergens: ['dairy'] }) })).toBe('blocked');
+    expect(profileConflicts([item(), item({ dish_id: 'D2', name: 'Egg Roll', veg_type: 'egg', allergens: ['egg', 'gluten'] })], profile({ allergens: ['dairy', 'gluten'] }))).toEqual({
+      allergens: ['dairy', 'gluten'],
+      custom: [],
+      diet: ['Egg Roll'],
+    });
+    expect(profileConflicts([item({ veg_type: 'egg' })], profile({ diet: 'eggetarian', allergens: [] }))).toEqual({ allergens: [], custom: [], diet: [] });
+  });
+});
+
+describe('tool outcomes', () => {
+  it('only guardrail and consent refusals count as blocked', () => {
+    expect(toolOutcome({ state: 'error', errorCode: 'ALLERGEN_CONFLICT' })).toBe('blocked');
+    expect(toolOutcome({ state: 'error', errorCode: 'DIET_CONFLICT' })).toBe('blocked');
+    expect(toolOutcome({ state: 'error', errorCode: 'CONFIRMATION_STALE' })).toBe('blocked');
+    expect(toolOutcome({ state: 'error', errorCode: 'CART_EMPTY' })).toBe('failed');
+    expect(toolOutcome({ state: 'error', errorCode: 'RESTAURANT_NOT_FOUND' })).toBe('failed');
+    expect(toolOutcome({ state: 'error', errorCode: null })).toBe('failed');
+    expect(toolOutcome({ state: 'ok', errorCode: null })).toBe('ok');
+  });
+
+  it('a tool still running when the stream drops is a failure, not a block', () => {
+    let s = chatReducer(initialChatState, { type: 'user', id: 'u1', text: 'x', via: 'typed', pendingId: 'a1' });
+    s = run(s, 'a1', [{ type: 'tool-start', call_id: 'c1', name: 'search_restaurants', args: {} }]);
+    s = chatReducer(s, { type: 'failed', pendingId: 'a1', code: 'NETWORK', message: 'cut off', retryable: true });
+    const t = assistant(s).tools[0]!;
+    expect(toolOutcome(t)).toBe('failed');
+    expect(t.summary).toBe('Did not finish');
   });
 });

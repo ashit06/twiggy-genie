@@ -1,4 +1,4 @@
-import type { Cart, ChatStreamEvent, ErrorCode, Order, OrderStatus, PreviewOrderOutput } from '@twiggy/contracts';
+import type { Cart, CartItem, ChatStreamEvent, ErrorCode, Order, OrderStatus, PreviewOrderOutput, Profile } from '@twiggy/contracts';
 
 // The chat transcript as a pure reducer over stream events (LLD 8.5). The UI
 // renders this state; nothing here talks to the network.
@@ -15,14 +15,40 @@ export interface ToolCall {
   errorCode: ErrorCode | null;
 }
 
+/**
+ * Codes that mean a guardrail or the consent rules refused the call (LLD 5.1,
+ * 6, 7). Only these count as "blocked" in the trace; a missing dish, an empty
+ * cart or a dropped stream is a plain failure, so the red signal stays honest.
+ */
+const GUARD_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
+  'ALLERGEN_CONFLICT',
+  'DIET_CONFLICT',
+  'OUT_OF_DELIVERY_AREA',
+  'RESTAURANT_CLOSED',
+  'CONFIRMATION_REQUIRED',
+  'CONFIRMATION_INVALID',
+  'CONFIRMATION_EXPIRED',
+  'CONFIRMATION_USED',
+  'CONFIRMATION_STALE',
+  'HIGH_VALUE_CONFIRMATION_REQUIRED',
+]);
+
+export type ToolOutcome = 'running' | 'ok' | 'blocked' | 'failed';
+
+export function toolOutcome(t: Pick<ToolCall, 'state' | 'errorCode'>): ToolOutcome {
+  if (t.state !== 'error') return t.state;
+  return t.errorCode && GUARD_CODES.has(t.errorCode) ? 'blocked' : 'failed';
+}
+
+const unfinished = (t: ToolCall): ToolCall =>
+  t.state === 'running' ? { ...t, state: 'error', errorCode: null, summary: t.summary ?? 'Did not finish' } : t;
+
 export type Part =
   | { kind: 'text'; text: string }
   | {
       kind: 'preview';
       stage: 'first' | 'second';
       preview: PreviewOrderOutput;
-      /** Cart version when the card arrived; a later cart change makes the card stale. */
-      cartVersion: number | null;
     }
   | { kind: 'order'; orderId: string; status: OrderStatus; at: string; order: Order | null };
 
@@ -110,7 +136,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         ...updateAssistant(state, action.pendingId, (m) => ({
           ...m,
           status: 'error',
-          tools: m.tools.map((t) => (t.state === 'running' ? { ...t, state: 'error' } : t)),
+          tools: m.tools.map(unfinished),
           error: { code: action.code, message: action.message, retryable: action.retryable },
         })),
         busy: false,
@@ -157,7 +183,7 @@ function applyEvent(state: ChatState, pendingId: string, event: ChatStreamEvent)
     case 'preview':
       return updateAssistant(state, pendingId, (m) => ({
         ...m,
-        parts: [...m.parts, { kind: 'preview', stage: event.stage, preview: event.preview, cartVersion: state.cart?.version ?? null }],
+        parts: [...m.parts, { kind: 'preview', stage: event.stage, preview: event.preview }],
       }));
     case 'order-status':
       return updateAssistant(state, pendingId, (m) => ({
@@ -179,14 +205,14 @@ function applyEvent(state: ChatState, pendingId: string, event: ChatStreamEvent)
         ...updateAssistant(state, pendingId, (m) => ({
           ...m,
           status: m.error ? 'error' : 'done',
-          tools: m.tools.map((t) => (t.state === 'running' ? { ...t, state: 'error' } : t)),
+          tools: m.tools.map(unfinished),
         })),
         busy: false,
       };
   }
 }
 
-export type PreviewAvailability = 'active' | 'superseded' | 'ordered' | 'stale' | 'expired';
+export type PreviewAvailability = 'active' | 'superseded' | 'ordered' | 'stale' | 'blocked' | 'expired';
 
 /**
  * Where each preview card stands, keyed by `${messageId}:${partIndex}`. Only
@@ -216,18 +242,69 @@ export function previewPositions(messages: Message[]): Map<string, 'active' | 's
   return out;
 }
 
+/**
+ * True when the live cart and delivery address still match what the preview
+ * was drawn for. Mirrors the server's cart hash (LLD 6: restaurant, sorted
+ * dish/quantity/unit price, address), so it does not depend on the order in
+ * which `cart` and `preview` events arrive, and a cart edited back to the same
+ * contents is valid again, exactly as on the server.
+ */
+export function previewMatchesCart(preview: PreviewOrderOutput, cart: Cart, address: Profile['address']): boolean {
+  if (cart.restaurant?.id !== preview.restaurant.id) return false;
+  const key = (items: CartItem[]) =>
+    items
+      .map((i) => `${i.dish_id}|${i.quantity}|${i.unit_price}`)
+      .sort()
+      .join(',');
+  if (key(cart.items) !== key(preview.items)) return false;
+  const a = preview.delivery_address;
+  return a.text === address.text && a.lat === address.lat && a.lng === address.lng;
+}
+
+const DIET_ALLOWS: Record<Profile['diet'], (i: CartItem) => boolean> = {
+  veg: (i) => i.veg_type === 'veg',
+  jain: (i) => i.veg_type === 'veg' && i.jain_friendly,
+  eggetarian: (i) => i.veg_type === 'veg' || i.veg_type === 'egg',
+  nonveg: () => true,
+};
+
+/**
+ * Why the preview's items break the user's current profile, if they do (LLD 7
+ * diet table, allergens, and custom allergens matched by dish name). Empty when
+ * the preview fits. The server re-checks at place time (LLD 6 step 5); this
+ * keeps a card drawn before a profile change from showing a false safety claim.
+ */
+export function profileConflicts(items: CartItem[], profile: Pick<Profile, 'diet' | 'allergens' | 'custom_allergens'>): {
+  allergens: string[];
+  custom: string[];
+  diet: string[];
+} {
+  const allergens = [...new Set(items.flatMap((i) => i.allergens.filter((a) => profile.allergens.includes(a))))];
+  const custom = profile.custom_allergens.filter((c) => c.trim() && items.some((i) => i.name.toLowerCase().includes(c.trim().toLowerCase())));
+  const diet = items.filter((i) => !DIET_ALLOWS[profile.diet](i)).map((i) => i.name);
+  return { allergens, custom, diet };
+}
+
+export function hasProfileConflict(c: ReturnType<typeof profileConflicts>): boolean {
+  return c.allergens.length + c.custom.length + c.diet.length > 0;
+}
+
+/**
+ * Where a card stands now. Blocked (the profile no longer allows an item)
+ * wins over stale and expired, because it is the reason that matters most.
+ * The cart check is skipped while the cart has not loaded yet.
+ */
 export function previewAvailability(args: {
   position: 'active' | 'superseded' | 'ordered';
-  cardCartVersion: number | null;
-  currentCartVersion: number | null;
-  expiresAt: string;
+  preview: PreviewOrderOutput;
+  cart: Cart | null;
+  profile: Profile;
   /** Omit to skip the expiry check (the card runs its own clock). */
   now?: number;
 }): PreviewAvailability {
   if (args.position !== 'active') return args.position;
-  if (args.cardCartVersion !== null && args.currentCartVersion !== null && args.currentCartVersion !== args.cardCartVersion) {
-    return 'stale';
-  }
-  if (args.now !== undefined && Date.parse(args.expiresAt) <= args.now) return 'expired';
+  if (hasProfileConflict(profileConflicts(args.preview.items, args.profile))) return 'blocked';
+  if (args.cart && !previewMatchesCart(args.preview, args.cart, args.profile.address)) return 'stale';
+  if (args.now !== undefined && Date.parse(args.preview.expires_at) <= args.now) return 'expired';
   return 'active';
 }

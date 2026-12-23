@@ -278,3 +278,8 @@
 .danger-text { color: var(--danger); }
 .profile-actions { padding-top: 8px; border-top: 1px dashed var(--line); }
 @media (max-width: 560px) { .copy-row { flex-direction: column; } }
+.glance .glance-danger { background: var(--danger-soft); border-color: #f0b8aa; }
+.glance .glance-danger dt, .glance .glance-danger dd, .glance .glance-danger .glance-sub { color: #6d1608; }
+.trace-failed { background: var(--warn-soft); }
+.trace-failed .trace-icon, .trace-failed .trace-summary { color: #5e3a00; font-weight: 600; }
+.md-plain { white-space: pre-line; }

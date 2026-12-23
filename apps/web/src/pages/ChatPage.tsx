@@ -1,10 +1,11 @@
+import type { Cart } from '@twiggy/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { CartContents } from '../components/CartPanel';
 import { Composer } from '../components/Composer';
 import { AlertIcon, BagIcon, CloseIcon, MicIcon } from '../components/Icons';
 import { LogoMark } from '../components/Logo';
-import { Markdown } from '../components/Markdown';
+import { Markdown, preloadMarkdown } from '../components/Markdown';
 import { OrderTracker } from '../components/OrderTracker';
 import { PreviewCard } from '../components/PreviewCard';
 import { SuggestionChips } from '../components/SuggestionChips';
@@ -41,6 +42,11 @@ export function ChatPage() {
   const scroller = useRef<HTMLDivElement>(null);
   const sheetClose = useRef<HTMLButtonElement>(null);
   const sheetOpener = useRef<HTMLButtonElement>(null);
+
+  // Fetch the markdown chunk now, so it is usually ready before the first reply.
+  useEffect(() => {
+    void preloadMarkdown().catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -139,7 +145,7 @@ export function ChatPage() {
                   key={m.id}
                   m={m}
                   positions={positions}
-                  cartVersion={cart?.version ?? null}
+                  cart={cart}
                   busy={state.busy}
                   onConfirm={(id) => void confirm(id)}
                   onChange={() => setFocusSignal((n) => n + 1)}
@@ -210,7 +216,7 @@ function ProfileSummary() {
 function MessageView({
   m,
   positions,
-  cartVersion,
+  cart,
   busy,
   onConfirm,
   onChange,
@@ -219,7 +225,7 @@ function MessageView({
 }: {
   m: Message;
   positions: Map<string, 'active' | 'superseded' | 'ordered'>;
-  cartVersion: number | null;
+  cart: Cart | null;
   busy: boolean;
   onConfirm: (id: string) => void;
   onChange: () => void;
@@ -262,9 +268,9 @@ function MessageView({
             const position = positions.get(`${m.id}:${i}`) ?? 'superseded';
             const availability = previewAvailability({
               position,
-              cardCartVersion: p.cartVersion,
-              currentCartVersion: cartVersion,
-              expiresAt: p.preview.expires_at,
+              preview: p.preview,
+              cart,
+              profile,
             });
             return (
               <PreviewCard
