@@ -38,7 +38,7 @@ describe('Hindi and Hinglish allergen words (attack finding 1)', () => {
     // phrases
     ['no moongfali', ['peanut']], ['peanut allergy', ['peanut']], ['mujhe doodh se allergy hai', ['dairy']],
     ['allergic to kaju', ['tree_nut']], ['dairy-free', ['dairy']], ['अंडा नहीं', ['egg']],
-    ['anda ya doodh', ['dairy', 'egg']], ['kaju aur badam', ['tree_nut']], ['nuts (all)', ['peanut', 'tree_nut']],
+    ['anda ya doodh', ['dairy', 'egg']], ['kaju badam', ['tree_nut']], ['doodh anda', ['dairy', 'egg']], ['kaju aur badam', ['tree_nut']], ['nuts (all)', ['peanut', 'tree_nut']],
   ];
   it.each(cases)('%j -> %j with no custom', (input, want) => {
     const n = normaliseAllergens([input]);

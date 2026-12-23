@@ -244,16 +244,20 @@ export function lookupAllergenTerm(term: string): AllergenTermMatch | null {
   // Not known as a whole: any known word or pair of words inside it, then a
   // typo guess for each word. "peanut butter cookies" still blocks peanut.
   const words = key.split(' ');
+  // "kaju badam": every word known exactly, so the whole phrase is understood.
+  let allKnown = words.length > 1;
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
-    const one = exactLookup(w) ?? fuzzyLookup(w);
+    const exactWord = exactLookup(w);
+    if (!exactWord && !TRANSLATIONS.has(compact(w))) allKnown = false;
+    const one = exactWord ?? fuzzyLookup(w);
     one?.forEach((a) => allergens.add(a));
     TRANSLATIONS.get(compact(w))?.forEach((c) => custom.add(c));
     if (i + 1 < words.length) exactLookup(`${w} ${words[i + 1]}`)?.forEach((a) => allergens.add(a));
   }
   if (words.length > 1) fuzzyLookup(key)?.forEach((a) => allergens.add(a));
   if (!allergens.size && !custom.size) return null;
-  return { allergens: ALLERGENS.filter((a) => allergens.has(a)), custom: [...custom].sort(), exact: false };
+  return { allergens: ALLERGENS.filter((a) => allergens.has(a)), custom: [...custom].sort(), exact: allKnown };
 }
 
 /** One allergen word found in free text. */
