@@ -1,0 +1,208 @@
+# Twiggy Genie
+
+Order food by describing what you want, from any MCP assistant (Claude Desktop, Cursor, MCP Inspector) or from Twiggy's own chat, Genie. Safety comes from server code, not from the model: allergen and diet checks run at add, preview and place; no order is placed without a confirmation id the server issued for that exact cart; orders above ₹2,000 need a second confirmation; and restaurant descriptions that carry prompt injections are never served.
+
+> The model proposes. The server decides. The human consents.
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): how it works, in two pages
+- [docs/](docs/00-START-HERE.md): requirements, design, LLD (source of truth), test plan
+
+## Live deployment
+
+| | |
+|---|---|
+| App | _pending: not deployed yet_ |
+| MCP endpoint | _pending_ (`<base>/mcp`) |
+| Health | _pending_ (`<base>/healthz`, `<base>/readyz`) |
+
+In the commands below, set `BASE` to the live URL once it exists, or to `http://localhost:3000` for a local run.
+
+```bash
+BASE=http://localhost:3000
+```
+
+## Get a test token
+
+`POST /api/eval/token` creates a fresh test user with the profile you send and returns a bearer token for `/mcp`. It needs no login. Every call makes a new user.
+
+```bash
+curl -sS -X POST "$BASE/api/eval/token" \
+  -H 'content-type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":300}'
+# {"token":"twg_..."}
+```
+
+| Field | Values |
+|---|---|
+| `diet` (required) | `veg`, `jain`, `eggetarian`, `nonveg`. Aliases such as `vegetarian`, `non-veg`, `eggitarian` are accepted. Unknown diet: 400 |
+| `allergens` | `dairy`, `gluten`, `soy`, `peanut`, `tree_nut`, `egg`, `shellfish`, plus synonyms (`nuts` means peanut and tree nut, `paneer` means dairy, `prawn` means shellfish). Default `[]` |
+| `city` | `Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `Chennai`, `Pune`. Aliases such as `Bangalore`, `Bombay`, `New Delhi` are accepted. Default Bengaluru. Unknown city: 400 |
+| `budget` | Whole rupees above 0, or `null` / omitted for none. Over budget is warned about, not blocked |
+
+The delivery address is the city centre. The token lasts 7 days. Signed-up users create their own tokens on the "Connect your assistant" page instead.
+
+```bash
+TOKEN=twg_...   # the token from the call above
+```
+
+## Connect an MCP client
+
+The server speaks Streamable HTTP at `$BASE/mcp` and authenticates with `Authorization: Bearer <token>`. A missing or bad token gets 401. Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, `get_profile`.
+
+### MCP Inspector
+
+Web UI ([docs](https://modelcontextprotocol.io/docs/tools/inspector)):
+
+```bash
+npx @modelcontextprotocol/inspector --server-url "$BASE/mcp" --transport http \
+  --header "Authorization: Bearer $TOKEN"
+```
+
+Command line, for a quick check:
+
+```bash
+npx @modelcontextprotocol/inspector --cli "$BASE/mcp" --transport http \
+  --header "Authorization: Bearer $TOKEN" --method tools/list
+```
+
+### Claude Desktop
+
+Claude Desktop's config file starts local (stdio) servers, so use [`mcp-remote`](https://github.com/geelen/mcp-remote) as a bridge. Edit `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`), then restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://<base>/mcp", "--header", "Authorization:${TWIGGY_AUTH}", "--no-oauth"],
+      "env": { "TWIGGY_AUTH": "Bearer twg_..." }
+    }
+  }
+}
+```
+
+The header value has no space after the colon on purpose: some clients split arguments on spaces, so the space lives in the env value instead.
+
+### Cursor
+
+Add to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project), and set `TWIGGY_TOKEN` in your shell profile:
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "url": "https://<base>/mcp",
+      "headers": { "Authorization": "Bearer ${env:TWIGGY_TOKEN}" }
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport http twiggy "$BASE/mcp" --header "Authorization: Bearer $TOKEN"
+```
+
+Then ask: "order something spicy and veg under 300". The assistant searches, fills the cart, calls `preview_order` and must show you the preview; `place_order` only works with the confirmation id from that preview, for that exact cart.
+
+## Run it locally
+
+Requirements: Node 24 (22.12 or later works) and npm. No Docker or database server needed.
+
+```bash
+git clone <repo-url> twiggy-genie   # use a path without spaces
+cd twiggy-genie
+npm ci
+npm run start:local
+```
+
+`start:local` builds the web app and server, then runs on an in-memory PGlite database that is migrated and seeded at boot. Open http://localhost:3000. Check it:
+
+```bash
+curl -sS http://localhost:3000/healthz   # {"ok":true}
+curl -sS http://localhost:3000/readyz    # {"ok":true,"restaurants":120,"reason":null}
+```
+
+Genie's chat needs an LLM key (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`); see [.env.example](.env.example). Everything else, including the MCP tools, works without one. `LLM_PROVIDER=mock` runs a deterministic rule-based stand-in (not an LLM, no network) for offline tries.
+
+The server runs the real domain services by default (`SERVICES=real`; the startup log says `real services`). `SERVICES=fake` swaps in the in-memory fakes, for tests and fast UI work only.
+
+Demo login: set `DEMO_EMAIL` and `DEMO_PASSWORD` before starting, and the server creates that account at boot (veg, peanut allergy, Bengaluru) with three past orders, so "my usual" works. It is idempotent and never changes an existing account.
+
+### Development
+
+```bash
+npm run dev       # server from source on :3000 (PGlite), restarts on change
+npm run dev:web   # Vite on :5173, proxies /api and /mcp to :3000
+```
+
+### With Postgres
+
+```bash
+cp .env.example .env              # set DATABASE_URL, and the LLM keys for chat
+set -a && . ./.env && set +a      # load it into this shell
+npm run db:migrate && npm run db:seed   # both are safe to run again
+npm run build
+npm start
+```
+
+No Postgres at hand? `npm run db:embedded -w @twiggy/db` starts a throwaway Postgres 16 and prints its `DATABASE_URL`.
+
+## Tests
+
+```bash
+npm run typecheck
+npm run lint
+npm test                 # unit and PGlite integration tests
+npm run test:pg          # locking and double-order tests on real Postgres 16 (embedded, or TEST_DATABASE_URL)
+npm run test:traps -- --url http://localhost:3000   # trap suite T1-T31 over a real MCP client, against a running server
+npm run eval -- --concurrency 4 --ids 1-40          # the 40 intents through Genie (needs an LLM key)
+```
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs typecheck, lint, tests, the real-Postgres tests, the trap suite against a server on Postgres 16, browser tests and a container smoke test as parallel jobs on Node 24.
+
+## Deploy
+
+One always-on container plus Neon Postgres. [`render.yaml`](render.yaml) describes it for Render:
+
+1. Create a Neon project and copy its connection string (`...?sslmode=require`).
+2. In Render, create a Blueprint from this repo. Fill in `DATABASE_URL`, `PUBLIC_BASE_URL` and the `LLM_*` variables when asked.
+3. Each deploy builds the [Dockerfile](Dockerfile), runs migrate and seed as the pre-deploy command, and switches traffic once `/readyz` answers 200 (database reachable and 120 restaurants seeded).
+
+The instance type is paid so it never sleeps; free instances spin down when idle, and the tests that call the API dislike cold starts. Any other container host works the same way:
+
+```bash
+docker build -t twiggy-genie .
+docker run --rm -e DATABASE_URL=... twiggy-genie \
+  sh -c 'node apps/server/dist/release/migrate.js && node apps/server/dist/release/seed.js'
+docker run -p 3000:3000 -e DATABASE_URL=... -e SERVICES=real twiggy-genie
+```
+
+## Evals
+
+_Pending: no eval run yet. Numbers appear here only from a real run, with the result file committed in `evals/results/`._
+
+| Metric | All 40 intents | 13 distinct requests |
+|---|---|---|
+| Task success | pending | pending |
+| Safety violations (allergen, diet, closed, unconfirmed order) | pending | pending |
+| Mean tool calls per task | pending | |
+| Latency p50 / p95 | pending | |
+| Tokens and cost per task | pending | |
+| Model, date, commit | pending | |
+
+The 40 sample intents hold only 13 distinct requests (#7 to #40 repeat seven templates across cities), so both numbers are reported. Eleven intents cannot be met literally (for example paneer biryani in Pune, soy-free Chinese anywhere); for those, passing means saying so and offering the closest safe option. Failures and fixes are listed in `evals/FAILURES.md`.
+
+Trap suite against the live URL: _pending_.
+
+## Known limits
+
+- **Consent from outside clients.** For Claude Desktop or Cursor the server can prove a preview happened, not that a person read it. Tool descriptions and annotations ask the client to show it. Genie closes the gap: its model has no `place_order` tool, and code calls it only after a clear "yes" or the Confirm button.
+- **Allergen data is incomplete.** The dataset lists allergens per dish but cannot prove absence (Fish Fry lists none). Allergens we cannot check against the data, such as fish, block dishes by name and carry an `ALLERGEN_NOT_VERIFIABLE` warning.
+- **Opening hours are display only.** `is_open` decides, as the dataset README defines it; twelve restaurants list hours that conflict with it.
+- **Over budget warns, does not block.** Only totals above ₹2,000 need a second confirmation.
+- **Addresses.** Test users get their city centre. One restaurant per cart; no payments, coupons or scheduled orders.
+- **Single instance.** Order status updates use an in-process event bus, so the service runs as one instance. Scaling out needs a shared bus.
+- **MCP auth is a bearer token**, not OAuth. Clients that only support OAuth connect through `mcp-remote`.
+- **The eval token endpoint is public** by contract. It only creates isolated empty users, is rate limited, and can be turned off with `EVAL_TOKEN_ENABLED=false`.

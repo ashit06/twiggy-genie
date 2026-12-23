@@ -1,5 +1,22 @@
-// GuardrailService: assertDishAllowed, allergen normaliser, diet and city aliases (LLD 7, 4.1). The only home of safety rules.
-// Owner: lane A. Phase 0 placeholder. Implement the real service here against the
-// interfaces in @twiggy/contracts; apps/server/src/container.ts wires it in
-// Phase 2. Until then the server uses the fakes in @twiggy/fakes.
-export const GUARDRAILS_STATUS = 'not implemented';
+import type { GuardrailService } from '@twiggy/contracts';
+import { normaliseAllergens, normaliseCity, normaliseDiet } from './normalise';
+import { assertDishAllowed, blockedReasons, checkDeliveryArea, isDietAllowed } from './rules';
+
+// GuardrailService (LLD 7, 4.1). The only home of the safety rules. Every
+// function here is pure and synchronous; the service object just groups them
+// behind the contract interface for the container.
+
+export { cleanWord, nameMentions, normaliseAllergens, normaliseCity, normaliseDiet, notVerifiable } from './normalise';
+export { ALLERGEN_LABEL, assertDishAllowed, blockedReasons, checkDeliveryArea, isDietAllowed } from './rules';
+
+export function createGuardrailService(): GuardrailService {
+  return {
+    normaliseAllergens: (input) => normaliseAllergens(input),
+    normaliseDiet: (input) => normaliseDiet(input),
+    normaliseCity: (input) => normaliseCity(input),
+    isDietAllowed: (diet, dish) => isDietAllowed(diet, dish),
+    assertDishAllowed: (dish, restaurant, profile, extra) => assertDishAllowed(dish, restaurant, profile, extra),
+    checkDeliveryArea: (restaurant, address) => checkDeliveryArea(restaurant, address),
+    blockedReasons: (dish, restaurant, profile, extra) => blockedReasons(dish, restaurant, profile, extra),
+  };
+}

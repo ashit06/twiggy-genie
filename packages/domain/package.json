@@ -11,6 +11,12 @@
   },
   "dependencies": {
     "@twiggy/contracts": "*",
-    "@twiggy/db": "*"
+    "@twiggy/db": "*",
+    "drizzle-orm": "0.45.4"
+  },
+  "devDependencies": {
+    "@twiggy/fakes": "*",
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1"
   }
 }

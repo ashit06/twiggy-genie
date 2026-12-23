@@ -1,0 +1,16 @@
+# Keep the build context small and free of secrets and host-built artefacts.
+# node_modules and dist are rebuilt inside the image for Linux.
+**/node_modules
+**/dist
+**/.pglite
+**/coverage
+**/playwright-report
+**/test-results
+**/*.log
+.git
+.github
+.env
+.env.*
+!.env.example
+.DS_Store
+evals/results

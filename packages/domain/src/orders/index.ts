@@ -1,5 +1,20 @@
-// OrderService, statusAt, ticker and event bus (LLD 6).
-// Owner: lane C. Phase 0 placeholder. Implement the real service here against the
-// interfaces in @twiggy/contracts; apps/server/src/container.ts wires it in
-// Phase 2. Until then the server uses the fakes in @twiggy/fakes.
-export const ORDERS_STATUS = 'not implemented';
+// Orders (LLD 6), owner lane C: OrderService on Postgres, statusAt, the
+// one-second ticker and the in-process event bus.
+export { createOrderService, PostgresOrderService } from './service';
+export type { OrderCatalog, OrderGuardrails, OrderProfileSource, OrderServiceDeps } from './service';
+export { createOrderEventBus, InProcessOrderEventBus } from './event-bus';
+export { createOrderTicker } from './ticker';
+export type { OrderTicker, OrderTickerDeps } from './ticker';
+export {
+  ORDER_STAGES,
+  FINAL_STATUSES,
+  buildSchedule,
+  canCancelStatus,
+  isFinalStatus,
+  minutesRemaining,
+  statusAt,
+  timelineAt,
+} from './status';
+export type { OrderStage, OrderTiming } from './status';
+export { cartHash } from './cart-hash';
+export type { HashLine } from './cart-hash';

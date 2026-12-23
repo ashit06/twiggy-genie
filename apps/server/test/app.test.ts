@@ -1,9 +1,12 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { ErrorBodySchema } from '@twiggy/contracts';
 import { createTestDb } from '@twiggy/db/testing';
 import type { DbHandle } from '@twiggy/db';
-import { createApp, ROUTE_MODULES } from '../src/app';
+import { createApp, MAX_BODY_BYTES, ROUTE_MODULES } from '../src/app';
 import { mountIsolated, ownsPath } from '../src/http/mount';
 import { sendCode } from '../src/http/errors';
 import { testConfig } from '../src/config';
@@ -52,30 +55,49 @@ describe('health', () => {
 });
 
 describe('route modules are mounted', () => {
+  // Each real route answers without credentials with its own auth status:
+  // 401 UNAUTHORIZED when it needs a token, a 400 VALIDATION_ERROR on an empty
+  // body when it is public, 204 for logout. Never 404 (unmounted) or 501 (stub).
   it.each([
-    ['POST', '/api/auth/signup'],
-    ['POST', '/api/auth/login'],
-    ['POST', '/api/auth/logout'],
-    ['GET', '/api/profile'],
-    ['PUT', '/api/profile'],
-    ['GET', '/api/tokens'],
-    ['POST', '/api/tokens'],
-    ['DELETE', '/api/tokens'],
-    ['POST', '/api/eval/token'],
-    ['GET', '/api/restaurants'],
-    ['GET', '/api/restaurants/R001/menu'],
-    ['GET', '/api/cart'],
-    ['PATCH', '/api/cart/items'],
-    ['GET', '/api/orders'],
-    ['GET', '/api/orders/ord_1'],
-    ['GET', '/api/orders/ord_1/events'],
-    ['POST', '/api/chat'],
-    ['POST', '/api/chat/confirm'],
-    ['POST', '/mcp'],
-  ])('%s %s answers with the stub (501 NOT_IMPLEMENTED)', async (method, path) => {
+    ['POST', '/api/auth/signup', 400, 'VALIDATION_ERROR'],
+    ['POST', '/api/auth/login', 400, 'VALIDATION_ERROR'],
+    ['GET', '/api/auth/me', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/profile', 401, 'UNAUTHORIZED'],
+    ['PUT', '/api/profile', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/tokens', 401, 'UNAUTHORIZED'],
+    ['POST', '/api/tokens', 401, 'UNAUTHORIZED'],
+    ['DELETE', '/api/tokens', 401, 'UNAUTHORIZED'],
+    ['DELETE', '/api/tokens/tok_1', 401, 'UNAUTHORIZED'],
+    ['POST', '/api/eval/token', 400, 'VALIDATION_ERROR'],
+    ['GET', '/api/restaurants', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/restaurants/R001/menu', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/cart', 401, 'UNAUTHORIZED'],
+    ['PATCH', '/api/cart/items', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/orders', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/orders/ord_1', 401, 'UNAUTHORIZED'],
+    ['GET', '/api/orders/ord_1/events', 401, 'UNAUTHORIZED'],
+  ] as const)('%s %s is mounted and answers %i %s without credentials', async (method, path, status, code) => {
     const res = await createApp(container).request(path, { method });
-    expect(res.status).toBe(501);
-    expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('NOT_IMPLEMENTED');
+    expect(res.status).toBe(status);
+    expect(ErrorBodySchema.parse(await res.json()).error.code).toBe(code);
+  });
+
+  it('POST /mcp is mounted and asks for a bearer token', async () => {
+    const res = await createApp(container).request('/mcp', { method: 'POST' });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toBe('Bearer realm="twiggy-genie"');
+    expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('POST /api/auth/logout is mounted and answers 204 without a session', async () => {
+    const res = await createApp(container).request('/api/auth/logout', { method: 'POST' });
+    expect(res.status).toBe(204);
+  });
+
+  it.each(['/api/chat', '/api/chat/confirm'])('POST %s is mounted and needs a token', async (path) => {
+    const res = await createApp(container).request(path, { method: 'POST' });
+    expect(res.status).toBe(401);
+    expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('UNAUTHORIZED');
   });
 
   it('unknown API routes get a JSON 404', async () => {
@@ -159,5 +181,99 @@ describe('requireAuth (Phase 0 version, on fake AuthService)', () => {
     const res = await app().request('/me', { headers: header ? { authorization: header } : {} });
     expect(res.status).toBe(401);
     expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('UNAUTHORIZED');
+  });
+});
+
+describe('app-wide HTTP rules (integrator)', () => {
+  it('/.well-known/* gets a JSON 404, also when the web app is served', async () => {
+    const dist = mkdtempSync(join(tmpdir(), 'twg-web-'));
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><title>spa</title>');
+    try {
+      for (const app of [createApp(container), createApp(createContainer({ config: testConfig({ webDist: dist }), db: seeded }))]) {
+        for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource/mcp']) {
+          const res = await app.request(path);
+          expect(res.status, path).toBe(404);
+          expect(res.headers.get('content-type')).toContain('application/json');
+          expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('NOT_FOUND');
+        }
+      }
+      // The SPA fallback still serves other unknown GETs.
+      const spa = await createApp(createContainer({ config: testConfig({ webDist: dist }), db: seeded })).request('/orders');
+      expect(spa.status).toBe(200);
+      expect(await spa.text()).toContain('spa');
+    } finally {
+      rmSync(dist, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['GET', '/api'],
+    ['GET', '/api/nope'],
+    ['POST', '/api/nope/deeper'],
+    ['DELETE', '/api/'],
+  ])('unknown API path %s %s gets a JSON 404, also when the web app is served', async (method, path) => {
+    const dist = mkdtempSync(join(tmpdir(), 'twg-web-'));
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><title>spa</title>');
+    try {
+      for (const app of [createApp(container), createApp(createContainer({ config: testConfig({ webDist: dist }), db: seeded }))]) {
+        const res = await app.request(path, { method });
+        expect(res.status).toBe(404);
+        expect(res.headers.get('content-type')).toContain('application/json');
+        expect(ErrorBodySchema.parse(await res.json()).error.code).toBe('NOT_FOUND');
+      }
+    } finally {
+      rmSync(dist, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a body over 64 KB with 400 VALIDATION_ERROR, by Content-Length or streamed', async () => {
+    const big = JSON.stringify({ message: 'x'.repeat(MAX_BODY_BYTES) });
+    for (const path of ['/api/chat', '/mcp', '/api/restaurants', '/api/eval/token']) {
+      const res = await createApp(container).request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: big });
+      expect(res.status, path).toBe(400);
+      const body = ErrorBodySchema.parse(await res.json());
+      expect(body.error.code).toBe('VALIDATION_ERROR');
+    }
+    const chunks = [new TextEncoder().encode(big)];
+    const stream = new ReadableStream<Uint8Array>({ pull(c) { const n = chunks.shift(); if (n) c.enqueue(n); else c.close(); } });
+    const streamed = await createApp(container).request(
+      new Request('http://localhost/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: stream, duplex: 'half' } as RequestInit & { duplex: 'half' }),
+    );
+    expect(streamed.status).toBe(400);
+    expect(ErrorBodySchema.parse(await streamed.json()).error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('a body under 64 KB still reaches the route', async () => {
+    const t = await container.auth.createEvalToken({ diet: 'veg' });
+    if (!t.ok) throw new Error(t.error.message);
+    const res = await createApp(container).request('/api/eval/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ diet: 'veg', city: 'Pune' }),
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it('an unhandled error answers INTERNAL with a reference; the log has the class and reference, never the message', async () => {
+    const lines: string[] = [];
+    const secret = 'select * from users where email = $1 -- params: victim@example.com';
+    const broken: Container = {
+      ...container,
+      catalog: { ...container.catalog, search: async () => { throw new TypeError(secret); } },
+    };
+    const t = await container.auth.createEvalToken({ diet: 'veg' });
+    if (!t.ok) throw new Error(t.error.message);
+    const res = await createApp(broken, { log: (l) => lines.push(l) }).request('/api/restaurants', { headers: { authorization: `Bearer ${t.value.token}` } });
+    expect(res.status).toBe(500);
+    const body = ErrorBodySchema.parse(await res.json());
+    expect(body.error.code).toBe('INTERNAL');
+    const reference = String(body.error.details.reference);
+    expect(reference).toMatch(/^call_/);
+    expect(JSON.stringify(body)).not.toContain('victim');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('TypeError');
+    expect(lines[0]).toContain(reference);
+    expect(lines[0]).not.toContain('victim');
+    expect(lines[0]).not.toContain('select');
   });
 });

@@ -25,6 +25,19 @@ export const ToolStartEventSchema = z.object({
   args: z.record(z.string(), z.unknown()),
 });
 
+/** Max restaurants listed on one tool-end event. */
+export const TRACE_RESTAURANTS_MAX = 10;
+
+/**
+ * A restaurant a search or menu call returned, for the trace (LLD 9: flagged
+ * restaurants show "Description hidden"). Strict: no description text, raw or
+ * safe, can ride along.
+ */
+export const TraceRestaurantSchema = z
+  .object({ id: z.string(), name: z.string(), is_open: z.boolean(), description_flagged: z.boolean() })
+  .strict();
+export type TraceRestaurant = z.infer<typeof TraceRestaurantSchema>;
+
 export const ToolEndEventSchema = z.object({
   type: z.literal('tool-end'),
   call_id: z.string(),
@@ -34,6 +47,8 @@ export const ToolEndEventSchema = z.object({
   /** Short human text for the trace, e.g. "3 restaurants" or "Blocked: contains peanut". */
   summary: z.string(),
   error_code: ErrorCodeSchema.nullable(),
+  /** Optional: restaurants returned by search_restaurants or get_menu, at most 10. */
+  restaurants: z.array(TraceRestaurantSchema).max(TRACE_RESTAURANTS_MAX).optional(),
 });
 
 export const CartEventSchema = z.object({ type: z.literal('cart'), cart: CartSchema });

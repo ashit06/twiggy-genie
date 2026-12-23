@@ -23,7 +23,8 @@
     "@twiggy/contracts": "*",
     "@twiggy/db": "*",
     "@twiggy/domain": "*",
-    "@twiggy/fakes": "*"
+    "@twiggy/fakes": "*",
+    "drizzle-orm": "0.45.4"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",

@@ -84,7 +84,9 @@ export class FakeCartService implements CartService {
     if (!dish) return err('DISH_NOT_FOUND', `No dish ${dishId}.`, { next_step: 'Use get_menu to find dish ids.' });
     const c = this.ctx.store.cart(userId);
     if (mode === 'set' && quantity === 0) {
-      if (!c.items.has(dishId)) return err('DISH_NOT_FOUND', `${dishId} is not in your cart.`);
+      // Same as the real CartService: removing a line that is not there succeeds
+      // with the unchanged cart and no version bump, so a retried remove is idempotent.
+      if (!c.items.has(dishId)) return ok({ cart: this.view(userId, p.value), warnings: this.cityWarnings(userId, p.value) });
       c.items.delete(dishId);
       if (!c.items.size) c.restaurantId = null;
       c.version++;

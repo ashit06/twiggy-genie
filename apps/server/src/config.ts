@@ -21,7 +21,7 @@ export interface AppConfig {
   local: boolean;
   /** PGlite data directory for local mode; null means in memory. */
   pgliteDir: string | null;
-  /** 'fake' until Phase 2 wires the real services. */
+  /** 'real' (default): domain services on the database. 'fake': in-memory fakes for tests and UI work. */
   services: 'fake' | 'real';
   evalTokenEnabled: boolean;
   stageSeconds: StageSeconds;
@@ -49,11 +49,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: readonly 
       webDist = null;
     }
   }
-  const services = env.SERVICES === 'real' ? 'real' : 'fake';
+  const servicesRaw = str(env.SERVICES)?.toLowerCase() ?? 'real';
+  if (servicesRaw !== 'real' && servicesRaw !== 'fake') {
+    throw new Error(`SERVICES must be "real" (default) or "fake", not "${servicesRaw.slice(0, 20)}".`);
+  }
+  const services: 'real' | 'fake' = servicesRaw;
   return {
     port,
     host: str(env.HOST) ?? '0.0.0.0',
-    publicBaseUrl: str(env.PUBLIC_BASE_URL) ?? `http://localhost:${port}`,
+    // Render sets RENDER_EXTERNAL_URL (H.md 5); an explicit PUBLIC_BASE_URL wins.
+    publicBaseUrl: str(env.PUBLIC_BASE_URL) ?? str(env.RENDER_EXTERNAL_URL) ?? `http://localhost:${port}`,
     databaseUrl: local ? null : databaseUrl,
     local,
     pgliteDir: str(env.PGLITE_DIR),
@@ -70,7 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: readonly 
   };
 }
 
-/** Config for tests: local mode, fake services, no web app. */
+/** Config for tests: local mode, fake services unless `over.services` says real, no web app. */
 export function testConfig(over: Partial<AppConfig> = {}): AppConfig {
-  return { ...loadConfig({ PORT: '0' }, ['--local']), webDist: null, ...over };
+  return { ...loadConfig({ PORT: '0', SERVICES: 'fake' }, ['--local']), webDist: null, ...over };
 }

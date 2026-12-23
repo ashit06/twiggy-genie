@@ -191,3 +191,16 @@ describe('fake services: budgets', () => {
     expect(unwrap(await s.profile.update(t.userId, { budget: null })).budget).toBeNull();
   });
 });
+
+describe('fake services: cart matches the real CartService', () => {
+  it('update_cart to 0 on a line that is not in the cart succeeds unchanged, with no version bump', async () => {
+    const { userId } = await s.createUser({ diet: 'nonveg', city: 'Bengaluru' });
+    const empty = valid('update_cart', await s.cart.update(userId, input('update_cart', { dish_id: 'D0001', quantity: 0 })));
+    expect(empty.cart.items).toEqual([]);
+    expect(empty.cart.version).toBe(0);
+    const added = valid('add_to_cart', await s.cart.add(userId, input('add_to_cart', { dish_id: 'D0001' })));
+    const again = valid('update_cart', await s.cart.update(userId, input('update_cart', { dish_id: 'D0002', quantity: 0 })));
+    expect(again.cart.version).toBe(added.cart.version);
+    expect(again.cart.items.map((i) => i.dish_id)).toEqual(['D0001']);
+  });
+});

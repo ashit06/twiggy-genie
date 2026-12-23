@@ -1,0 +1,133 @@
+import { Hono } from 'hono';
+import { MockLanguageModelV4 } from 'ai/test';
+import { ChatStreamEventSchema, FakeClock, SequentialIds, unwrap, type ChatStreamEvent } from '@twiggy/contracts';
+import type { DbHandle } from '@twiggy/db';
+import { testConfig, type AppConfig } from '../config';
+import { createContainer, type Container } from '../container';
+import type { AppEnv } from '../http/types';
+import { chatRoutes } from '../routes/chat';
+import { createGenie, type Genie, type GenieDeps } from './index';
+import { parseIntentRules } from './intent';
+import { readPrompt, type ToolStep, type V4CallOptions, type V4StreamPart } from './mock-model';
+import { parseTurnContext, type TurnContext } from './prompt';
+import type { ResolvedModel } from './providers';
+
+// Test helpers for lane E: a scripted fake model (AI SDK MockLanguageModelV4)
+// and a chat app over the in-memory fakes. Imported by tests only.
+
+export type ScriptStep =
+  | { tool: string; args?: Record<string, unknown> }
+  | { text: string }
+  | { error: string };
+
+export type ScriptFn = (view: { steps: ToolStep[]; last: ToolStep | null; ctx: TurnContext | null; options: V4CallOptions }) => ScriptStep;
+
+const usage = { inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 5, text: 5, reasoning: undefined } };
+
+/**
+ * A model that plays back `script` one model call at a time (across turns).
+ * Structured-output calls (intent extraction) are answered from the rule
+ * parser unless `extraction` is given. `fallbackStep` answers once the script
+ * runs out.
+ */
+export function scriptedModel(script: (ScriptStep | ScriptFn)[], opts: { extraction?: (text: string) => unknown; fallbackStep?: ScriptStep } = {}) {
+  let i = 0;
+  let callNo = 0;
+  const model = new MockLanguageModelV4({
+    provider: 'scripted',
+    modelId: 'scripted',
+    doStream: async (options) => {
+      const view = readPrompt(options as V4CallOptions);
+      let step: ScriptStep;
+      if (options.responseFormat?.type === 'json') {
+        const m = /<message>\n?([\s\S]*?)\n?<\/message>/.exec(view.lastUser);
+        const text = m?.[1] ?? view.lastUser;
+        step = { text: JSON.stringify(opts.extraction ? opts.extraction(text) : parseIntentRules(text)) };
+      } else {
+        const next = script[i++];
+        const s = next ?? opts.fallbackStep ?? { text: 'Done.' };
+        step = typeof s === 'function' ? s({ steps: view.steps, last: view.steps[view.steps.length - 1] ?? null, ctx: parseTurnContext(view.system), options: options as V4CallOptions }) : s;
+      }
+      const parts: V4StreamPart[] = [{ type: 'stream-start', warnings: [] }];
+      if ('error' in step) {
+        parts.push({ type: 'error', error: new Error(step.error) });
+      } else if ('tool' in step) {
+        parts.push({ type: 'tool-call', toolCallId: `sc_${++callNo}`, toolName: step.tool, input: JSON.stringify(step.args ?? {}) });
+        parts.push({ type: 'finish', usage, finishReason: { unified: 'tool-calls', raw: 'tool_calls' } });
+      } else {
+        parts.push({ type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: step.text }, { type: 'text-end', id: 't' });
+        parts.push({ type: 'finish', usage, finishReason: { unified: 'stop', raw: 'stop' } });
+      }
+      return {
+        stream: new ReadableStream<V4StreamPart>({
+          start(c) {
+            for (const p of parts) c.enqueue(p);
+            c.close();
+          },
+        }),
+      };
+    },
+  });
+  return { model, consumed: () => i };
+}
+
+export function resolved(model: ResolvedModel['model'], label = 'scripted'): ResolvedModel {
+  return { provider: 'mock', label, model };
+}
+
+export function makeContainer(config: Partial<AppConfig> = {}, start = '2026-06-01T06:30:00.000Z'): Container {
+  return createContainer({ config: testConfig(config), db: {} as DbHandle, clock: new FakeClock(start), ids: new SequentialIds() });
+}
+
+export function chatApp(container: Container, overrides: Partial<GenieDeps> = {}): { app: Hono<AppEnv>; genie: Genie } {
+  const genie = createGenie(container, { log: () => {}, ...overrides });
+  const app = new Hono<AppEnv>();
+  app.route('/api', chatRoutes(container, genie));
+  return { app, genie };
+}
+
+export async function signup(container: Container, body: { diet: string; allergens?: string[]; city?: string; budget?: number | null; email?: string }) {
+  const n = Math.random().toString(36).slice(2, 8);
+  const r = unwrap(
+    await container.auth.signup({ email: body.email ?? `u${n}@example.com`, password: 'password123', diet: body.diet, allergens: body.allergens ?? [], city: body.city, budget: body.budget }),
+  );
+  return { userId: r.user.id, cookie: `twg_session=${r.sessionToken}` };
+}
+
+export interface TurnResult {
+  status: number;
+  events: ChatStreamEvent[];
+  text: string;
+  conversationId: string;
+  body: unknown;
+}
+
+export async function post(app: Hono<AppEnv>, path: string, cookie: string, body: unknown): Promise<TurnResult> {
+  const res = await app.request(path, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+  const raw = await res.text();
+  if (!res.headers.get('content-type')?.includes('ndjson')) {
+    return { status: res.status, events: [], text: '', conversationId: '', body: raw ? JSON.parse(raw) : null };
+  }
+  const events = raw
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => ChatStreamEventSchema.parse(JSON.parse(l)));
+  const start = events[0];
+  return {
+    status: res.status,
+    events,
+    text: events.flatMap((e) => (e.type === 'text-delta' ? [e.delta] : [])).join(''),
+    conversationId: start && start.type === 'start' ? start.conversation_id : '',
+    body: null,
+  };
+}
+
+export const chat = (app: Hono<AppEnv>, cookie: string, message: string, conversationId?: string) =>
+  post(app, '/api/chat', cookie, conversationId ? { message, conversation_id: conversationId } : { message });
+
+export const confirm = (app: Hono<AppEnv>, cookie: string, conversationId: string, confirmationId: string) =>
+  post(app, '/api/chat/confirm', cookie, { conversation_id: conversationId, confirmation_id: confirmationId });
+
+export function eventsOf<T extends ChatStreamEvent['type']>(r: TurnResult, type: T): Extract<ChatStreamEvent, { type: T }>[] {
+  return r.events.filter((e): e is Extract<ChatStreamEvent, { type: T }> => e.type === type);
+}
