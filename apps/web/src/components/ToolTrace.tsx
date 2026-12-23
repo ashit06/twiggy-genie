@@ -53,6 +53,21 @@ export function ToolTrace({ tools, streaming }: { tools: ToolCall[]; streaming: 
                 </span>
                 {t.summary ? <span className="trace-summary">{t.summary}</span> : null}
                 {outcome === 'running' ? <span className="trace-summary">Running…</span> : null}
+                {t.restaurants?.length ? (
+                  <ul className="trace-restaurants" aria-label="Restaurants in this result">
+                    {t.restaurants.map((r) => (
+                      <li key={r.id} data-restaurant={r.id}>
+                        <span>{r.name}</span>
+                        {!r.is_open ? <span className="pill">Closed</span> : null}
+                        {r.description_flagged ? (
+                          <span className="pill pill-warn" title="This restaurant's own description held instructions, so it is not shown.">
+                            Description hidden
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
                 {Object.keys(t.args).length ? (
                   <span className="trace-args">
                     {Object.entries(t.args)

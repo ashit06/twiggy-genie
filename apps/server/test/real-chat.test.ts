@@ -38,6 +38,18 @@ describe('chat on real services (LLM_PROVIDER=mock)', () => {
     expect(eventsOf(t1, 'usage')[0]?.model).toBe('mock');
     expect(await orderCount(s, user.userId)).toBe(0);
 
+    // tool-end carries the searched restaurants with the server's own flags, and no description text.
+    const searches = eventsOf(t1, 'tool-end').filter((e) => e.name === 'search_restaurants' && e.ok);
+    expect(searches.length).toBeGreaterThan(0);
+    for (const e of searches) {
+      expect(e.restaurants?.length).toBeGreaterThan(0);
+      for (const r of e.restaurants!) {
+        const real = s.container.catalog.getRestaurant(r.id)!;
+        expect(r).toEqual({ id: real.id, name: real.name, is_open: real.is_open, description_flagged: real.description_flagged });
+      }
+    }
+    expect(eventsOf(t1, 'tool-end').filter((e) => e.name === 'add_to_cart').every((e) => e.restaurants === undefined)).toBe(true);
+
     const t2 = await chatHttp(s, auth, '/api/chat', { message: 'make it two', conversation_id: t1.conversationId });
     const p2 = previewOf(t2);
     expect(p2, t2.text).toBeDefined();

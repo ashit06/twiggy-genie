@@ -1,4 +1,4 @@
-import type { DomainError } from '@twiggy/contracts';
+import { TRACE_RESTAURANTS_MAX, TraceRestaurantSchema, type DomainError, type TraceRestaurant } from '@twiggy/contracts';
 import type { ToolCallResult } from './mcp-client';
 
 // One short line per tool call for the trace under each reply (LLD 9:
@@ -61,4 +61,27 @@ export function toolSummary(name: string, args: V, result: ToolCallResult): stri
     default:
       return 'Done';
   }
+}
+
+/**
+ * Restaurants a search or menu call returned, for the trace's "Description
+ * hidden" and closed labels (LLD 9). Only id, name, is_open and
+ * description_flagged are copied; no description text. Undefined for other
+ * tools, failures and empty results.
+ */
+export function traceRestaurants(name: string, result: ToolCallResult): TraceRestaurant[] | undefined {
+  if (!result.ok) return undefined;
+  const pick = (r: unknown): TraceRestaurant | null => {
+    const parsed = TraceRestaurantSchema.safeParse(
+      r && typeof r === 'object'
+        ? { id: (r as V).id, name: (r as V).name, is_open: (r as V).is_open, description_flagged: (r as V).description_flagged }
+        : null,
+    );
+    return parsed.success ? parsed.data : null;
+  };
+  let list: unknown[] = [];
+  if (name === 'search_restaurants' && Array.isArray(result.value.restaurants)) list = result.value.restaurants;
+  else if (name === 'get_menu' && result.value.restaurant) list = [result.value.restaurant];
+  const out = list.map(pick).filter((r): r is TraceRestaurant => r !== null).slice(0, TRACE_RESTAURANTS_MAX);
+  return out.length ? out : undefined;
 }

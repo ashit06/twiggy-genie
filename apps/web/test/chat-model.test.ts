@@ -31,7 +31,7 @@ describe('chatReducer', () => {
     s = run(s, 'a1', [
       { type: 'start', conversation_id: 'cnv_1', message_id: 'msg_1' },
       { type: 'tool-start', call_id: 'c1', name: 'search_restaurants', args: { query: 'spicy' } },
-      { type: 'tool-end', call_id: 'c1', name: 'search_restaurants', ok: true, ms: 12, summary: '3 restaurants', error_code: null },
+      { type: 'tool-end', call_id: 'c1', name: 'search_restaurants', ok: true, ms: 12, summary: '3 restaurants', error_code: null, restaurants: [{ id: 'R007', name: 'Dosa Junction 7', is_open: true, description_flagged: true }] },
       { type: 'tool-start', call_id: 'c2', name: 'add_to_cart', args: { dish_id: 'D0010' } },
       { type: 'tool-end', call_id: 'c2', name: 'add_to_cart', ok: false, ms: 3, summary: 'Blocked: contains peanut', error_code: 'ALLERGEN_CONFLICT' },
       { type: 'text-delta', delta: 'Here ' },
@@ -50,6 +50,8 @@ describe('chatReducer', () => {
       ['ok', '3 restaurants'],
       ['error', 'Blocked: contains peanut'],
     ]);
+    expect(a.tools[0]!.restaurants).toEqual([{ id: 'R007', name: 'Dosa Junction 7', is_open: true, description_flagged: true }]);
+    expect(a.tools[1]!.restaurants).toBeUndefined();
     expect(a.parts.map((p) => p.kind)).toEqual(['text', 'preview', 'text']);
     expect(a.parts[0]).toEqual({ kind: 'text', text: 'Here you go.' });
     expect(a.parts[1]).toMatchObject({ kind: 'preview', preview: { confirmation_id: 'cnf_a' } });

@@ -4,15 +4,31 @@ import {
   SPICY_MIN,
   SPICY_RELAXED_MIN,
   MILD_MAX,
+  TRACE_RESTAURANTS_MAX,
   encodeChatEvent,
   type ChatStreamEvent,
   type DomainError,
   type ErrorCode,
   type PreviewOrderOutput,
+  type TraceRestaurant,
 } from '@twiggy/contracts';
 import type { ConversationState, MockBackend, MockResult } from './backend';
 import { newId } from './backend';
 import { dishById, restaurantById } from './data';
+
+/** Mirrors the server's tool-end `restaurants`: id, name, is_open, description_flagged only. */
+function mockTraceRestaurants(name: string, r: MockResult<unknown>): { restaurants?: TraceRestaurant[] } {
+  if (!r.ok) return {};
+  const v = r.value as { restaurants?: unknown[]; restaurant?: unknown };
+  const list = name === 'search_restaurants' ? (v.restaurants ?? []) : name === 'get_menu' && v.restaurant ? [v.restaurant] : [];
+  const out = (list as Record<string, unknown>[]).slice(0, TRACE_RESTAURANTS_MAX).map((x) => ({
+    id: String(x.id),
+    name: String(x.name),
+    is_open: Boolean(x.is_open),
+    description_flagged: Boolean(x.description_flagged),
+  }));
+  return out.length ? { restaurants: out } : {};
+}
 
 // MOCK ONLY (dev and tests). A scripted stand-in for the Genie agent (lane E).
 // It reads a few keywords, drives the mock backend through the same tool
@@ -136,6 +152,7 @@ export class MockGenie {
       ms: Math.round((performance.now() - t0) * 10) / 10 + 40,
       summary: r.ok ? summarize(r.value) : blockedSummary(r.error),
       error_code: r.ok ? null : r.error.code,
+      ...mockTraceRestaurants(name, r),
     });
     return r;
   }

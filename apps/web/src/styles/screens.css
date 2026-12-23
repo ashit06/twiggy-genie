@@ -93,6 +93,8 @@
 .trace-name { font-weight: 650; }
 .trace-name code { font-size: 0.78rem; color: var(--ink-3); font-weight: 500; margin-left: 4px; }
 .trace-summary { color: var(--ink-2); }
+.trace-restaurants { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.875rem; }
+.trace-restaurants li { display: inline-flex; align-items: center; gap: 6px; }
 .trace-args { color: var(--ink-3); font-size: 0.8rem; overflow-wrap: anywhere; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
 .trace-ms { color: var(--ink-3); font-size: 0.8rem; }
 

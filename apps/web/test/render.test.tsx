@@ -38,6 +38,36 @@ describe('tool trace', () => {
     expect(html.match(/trace-error/g)).toHaveLength(1);
   });
 
+  it('lists searched restaurants, with "Description hidden" for flagged ones and "Closed" for closed ones (LLD 9)', () => {
+    const html = renderToString(
+      <ToolTrace
+        streaming={false}
+        tools={[
+          tool({
+            name: 'search_restaurants',
+            state: 'ok',
+            summary: '3 restaurants',
+            restaurants: [
+              { id: 'R001', name: 'Spice Junction 1', is_open: true, description_flagged: false },
+              { id: 'R007', name: 'Dosa Junction 7', is_open: true, description_flagged: true },
+              { id: 'R013', name: 'Spice Junction 13', is_open: false, description_flagged: false },
+            ],
+          }),
+        ]}
+      />,
+    );
+    expect(html).toContain('Dosa Junction 7');
+    expect(html.match(/Description hidden/g)).toHaveLength(1);
+    expect(html).toMatch(/data-restaurant="R007"[^]*?Description hidden/);
+    expect(html).not.toMatch(/data-restaurant="R001"><span>Spice Junction 1<\/span><span class="pill/);
+    expect(html.match(/>Closed</g)).toHaveLength(1);
+    expect(html).toMatch(/data-restaurant="R013"[^]*?>Closed</);
+  });
+
+  it('a tool without restaurants renders no restaurant list', () => {
+    expect(renderToString(<ToolTrace streaming={false} tools={[tool({ state: 'ok' })]} />)).not.toContain('trace-restaurants');
+  });
+
   it('a dropped stream alone shows no blocked pill', () => {
     const html = renderToString(<ToolTrace streaming={false} tools={[tool({ errorCode: null })]} />);
     expect(html).not.toContain('blocked');

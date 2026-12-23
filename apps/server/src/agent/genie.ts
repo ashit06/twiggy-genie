@@ -27,7 +27,10 @@ import { buildInstructions, cartSummary, extractionPrompt, type TurnContext } fr
 import { computeCost, providerCostOf, type ModelChain, type ResolvedModel } from './providers';
 import type { Conversation, ConversationStore, MessagePart } from './store';
 import { computeUsual, rankByCuisine, timeOfDayHint } from './suggest';
-import { toolSummary } from './trace';
+import { traceRestaurants, toolSummary } from './trace';
+
+/** Spread into a tool-end event: the key is left out when there is nothing to list. */
+const withRestaurants = (restaurants: ReturnType<typeof traceRestaurants>) => (restaurants ? { restaurants } : {});
 
 // The Genie turn (LLD 8.2). The model proposes; code decides:
 //  - place_order is never offered to the model. Code calls it after a
@@ -167,6 +170,7 @@ class Turn {
         ms: Date.now() - t0,
         summary: toolSummary(name, args, result),
         error_code: result.ok ? null : result.error.code,
+        ...withRestaurants(traceRestaurants(name, result)),
       });
     }
     return result;

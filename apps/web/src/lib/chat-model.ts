@@ -1,4 +1,4 @@
-import type { Cart, CartItem, ChatStreamEvent, ErrorCode, Order, OrderStatus, PreviewOrderOutput, Profile } from '@twiggy/contracts';
+import type { Cart, CartItem, ChatStreamEvent, ErrorCode, Order, OrderStatus, PreviewOrderOutput, Profile, TraceRestaurant } from '@twiggy/contracts';
 
 // The chat transcript as a pure reducer over stream events (LLD 8.5). The UI
 // renders this state; nothing here talks to the network.
@@ -13,6 +13,8 @@ export interface ToolCall {
   ms: number | null;
   summary: string | null;
   errorCode: ErrorCode | null;
+  /** Restaurants a search or menu returned (tool-end), with their open and flagged state. Never description text. */
+  restaurants?: TraceRestaurant[];
 }
 
 /**
@@ -172,6 +174,7 @@ function applyEvent(state: ChatState, pendingId: string, event: ChatStreamEvent)
           ms: event.ms,
           summary: event.summary,
           errorCode: event.error_code,
+          ...(event.restaurants?.length ? { restaurants: event.restaurants } : {}),
         };
         return {
           ...m,
