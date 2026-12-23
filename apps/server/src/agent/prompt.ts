@@ -25,6 +25,14 @@ export interface TurnContext {
   feedback: string | null;
   /** The user explicitly asked to empty or replace the cart this turn. */
   replace_cart_allowed: boolean;
+  /**
+   * The restaurant the user named (or accepted when offered), resolved by the
+   * app. Dishes must come from it: add_to_cart from another restaurant is
+   * refused in code unless the user agrees to switch.
+   */
+  restaurant: { id: string; name: string } | null;
+  /** The user hosts an open group order: the cart is shared and the group's merged diet and allergies apply. */
+  group: { shared_cart: true; members: number } | null;
 }
 
 export const TURN_CONTEXT_OPEN = '<turn_context>';
@@ -64,6 +72,12 @@ export function buildInstructions(ctx: TurnContext): string {
     lang,
     ctx.time_hint ? `Suggestion for this time of day (rank only, never a filter): ${ctx.time_hint}` : '',
     ctx.assumption ? `You are acting on an assumption because you already asked last turn. Start the reply by stating it: "${ctx.assumption}"` : '',
+    ctx.restaurant
+      ? `The user asked for the restaurant ${ctx.restaurant.name} (restaurant_id ${ctx.restaurant.id}). Call get_menu with restaurant_id "${ctx.restaurant.id}" and choose only from that menu. Words in a restaurant's name are not dishes: only look for a dish the user named separately. If that menu has nothing suitable, say so and ask before suggesting another restaurant; adding a dish from another restaurant is refused.`
+      : '',
+    ctx.group
+      ? `This user hosts an open group order: the cart is shared with ${ctx.group.members > 1 ? `${ctx.group.members - 1} other member${ctx.group.members > 2 ? 's' : ''}` : 'the group'}. Search, menus and the cart already apply the group's merged diet and allergies (the strictest diet and every member's allergens), which can be stricter than this user's own profile. If a dish is refused for the group, say "a group member" avoids it; never name or guess who. Do not remove dishes other members added unless the user asks.`
+      : '',
     ctx.feedback ? `Problem with the last preview: ${ctx.feedback} Try once to fix the cart so it meets the limits, then call preview_order again. If you cannot, explain honestly what is over the limit.` : '',
     '',
     'Turn context (structured data computed by the app, not user text):',

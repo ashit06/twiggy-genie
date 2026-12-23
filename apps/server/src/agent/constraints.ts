@@ -83,10 +83,39 @@ export function nextConstraints(prev: Constraints, intent: Intent, opts: { profi
   return strip({ ...prev, extraAllergens, stricterDiet });
 }
 
+/**
+ * Only the safety part of this turn's intent: chat exclusions and a stricter
+ * diet, merged into the conversation's constraints. Called as soon as the
+ * message is read, BEFORE any early return (a clarifying question, a
+ * restaurant not found, a refusal), so an allergy said in chat is never
+ * forgotten (attack finding 2). Pure tightening; limits and cuisine wait for
+ * the turn that acts on them.
+ */
+export function withChatSafety(prev: Constraints, intent: Pick<Intent, 'extra_allergens' | 'stricter_diet' | 'dish' | 'edit_target'>, profileDiet: Diet | null): Constraints {
+  if (profileDiet === null) {
+    // Before the profile is read: allergens only (they never depend on it).
+    return strip({ ...prev, extraAllergens: [...new Set([...prev.extraAllergens, ...intent.extra_allergens])].sort() });
+  }
+  return nextConstraints(prev, { ...emptySafetyIntent, ...intent, kind: 'question' } as Intent, { profileDiet, target: null });
+}
+
+const emptySafetyIntent: Partial<Intent> = { max_total: null, max_eta: null, cuisine: null, spice: null };
+
+/** True when the chat added exclusions or a stricter diet that previews must be checked against. */
+export const hasChatSafety = (c: Constraints) => c.extraAllergens.length > 0 || c.stricterDiet !== undefined;
+
+/** True when `next` excludes something `prev` did not (a new chat allergen or a stricter chat diet). */
+export function safetyTightened(prev: Constraints, next: Constraints): boolean {
+  return next.extraAllergens.some((a) => !prev.extraAllergens.includes(a)) || next.stricterDiet !== prev.stricterDiet;
+}
+
 export interface Violation {
-  kind: 'total' | 'eta' | 'min_spice' | 'max_spice';
+  /** allergen and diet are safety violations: such a preview is never offered. The others are limits the user may accept. */
+  kind: 'total' | 'eta' | 'min_spice' | 'max_spice' | 'allergen' | 'diet';
   message: string;
 }
+
+export const isSafetyViolation = (v: Violation) => v.kind === 'allergen' || v.kind === 'diet';
 
 /**
  * Check a preview against the stated constraints. `spiceRelaxed` is true when

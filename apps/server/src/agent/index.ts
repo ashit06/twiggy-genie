@@ -11,7 +11,7 @@ import { DbConversationStore, MemoryConversationStore, type ConversationStore } 
 // (LLD 8.2), classifyConsent, decideAskOrAct, providers from env.
 
 export { Genie } from './genie';
-export type { Emit, GenieDeps, TurnOptions, TurnUser } from './genie';
+export type { Emit, GenieDeps, TurnMemo, TurnOptions, TurnUser } from './genie';
 export { MODEL_WAIT_STEP } from './genie';
 export { ModelRouter, ModelBusyError } from './resilient-model';
 export { classifyConsent } from './consent';
@@ -59,6 +59,7 @@ export function createGenie(container: Container, overrides: Partial<GenieDeps> 
     orders: container.orders,
     catalog: container.catalog,
     guardrails: container.guardrails,
+    groups: container.groups ?? null,
     store: conversationStoreFor(container),
     models: resolveModels(container.config.llm, container.config.llmFallback, {
       baseUrl: str(env.LLM_BASE_URL),

@@ -84,7 +84,8 @@ function tokens(text: string): string[] | null {
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[’‘`]/g, "'")
-    .replace(/[\u{1F3FB}-\u{1F3FF}\uFE0F]/gu, '') // emoji skin tones and variation selectors
+    .replace(/\p{Emoji_Modifier}/gu, '') // emoji skin tones
+    .replace(/\uFE0F/g, '') // emoji variation selector
     .replace(/(\p{Extended_Pictographic})/gu, ' $1 ')
     .trim();
   if (!t || t.length > 60) return null;

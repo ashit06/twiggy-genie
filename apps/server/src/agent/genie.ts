@@ -16,19 +16,35 @@ import {
   type IdGenerator,
   type OrderService,
   type PreviewOrderOutput,
+  type Profile,
   type ToolName,
 } from '@twiggy/contracts';
+import type { GroupService } from '@twiggy/domain';
 import { classifyConsent } from './consent';
-import { checkPreview, constraintSearchArgs, emptyCart, nextConstraints, type Violation } from './constraints';
+import {
+  checkPreview,
+  constraintSearchArgs,
+  emptyCart,
+  hasChatSafety,
+  isSafetyViolation,
+  nextConstraints,
+  safetyTightened,
+  withChatSafety,
+  type Constraints,
+  type Violation,
+} from './constraints';
 import { decideAskOrAct, type Decision, type RestaurantLookup } from './decide';
-import { IntentSchema, detectLanguage, mergeIntents, parseIntentRules, type Intent } from './intent';
+import { groundModelIntent, nameSupported } from './ground';
+import { IntentSchema, asksToSeeOrder, detectLanguage, mergeIntents, normaliseText, parseIntentRules, type Intent } from './intent';
 import type { McpConnector, ToolCallResult, ToolSession } from './mcp-client';
 import { buildInstructions, cartSummary, extractionPrompt, type TurnContext } from './prompt';
 import { safeModelErrorFields } from './llm-errors';
 import { computeCost, providerCostOf, type ModelChain, type ResolvedModel } from './providers';
 import type { Timers } from './rate-limiter';
 import { isModelBusy, ModelRouter, type WaitNotice } from './resilient-model';
-import type { Conversation, ConversationStore, MessagePart } from './store';
+import type { Conversation, ConversationStore, MessagePart, StoredMessage, TurnMemo } from './store';
+
+export type { TurnMemo } from './store';
 import { computeUsual, rankByCuisine, timeOfDayHint } from './suggest';
 import { traceRestaurants, toolSummary } from './trace';
 
@@ -41,6 +57,11 @@ const withRestaurants = (restaurants: ReturnType<typeof traceRestaurants>) => (r
 //    the confirmation id of the latest preview.
 //  - Search and add arguments are tightened in code with the conversation's
 //    extra exclusions; nothing the user or model says can loosen the profile.
+//  - Chat exclusions and a stricter chat diet are stored as soon as they are
+//    read (before any question or refusal) and every preview is checked
+//    against them again in code before it can be confirmed (fail closed).
+//  - A restaurant the user named is resolved in code; dishes from another
+//    restaurant are refused until the user agrees to switch.
 //  - Every tool goes through our own /mcp as the user (HLD D4).
 
 export interface GenieDeps {
@@ -48,7 +69,9 @@ export interface GenieDeps {
   auth: Pick<AuthService, 'createInternalToken'>;
   orders: Pick<OrderService, 'list'>;
   catalog: Pick<CatalogService, 'getDish' | 'getRestaurant'>;
-  guardrails: Pick<GuardrailService, 'isDietAllowed'>;
+  guardrails: Pick<GuardrailService, 'isDietAllowed' | 'blockedReasons'>;
+  /** B4 group orders (null with SERVICES=fake): tells the model when the host's cart is shared. */
+  groups?: Pick<GroupService, 'view'> | null;
   store: ConversationStore;
   models: ModelChain;
   clock: Clock;
@@ -79,8 +102,18 @@ export interface TurnUser {
 }
 
 export interface TurnOptions {
-  /** Aborts the turn's model calls and any wait (for example when the client disconnects). */
+  /**
+   * Aborts the turn's model calls and any wait (for example when the client
+   * disconnects). It never interrupts a tool call in progress (the turn waits
+   * for it), and it is ignored by confirm and by a typed "yes": placing an
+   * order is never abortable once it starts.
+   */
   signal?: AbortSignal;
+  /**
+   * Arrival number from Genie.takeArrival(), taken when the request reached
+   * the route, before any await (see Genie.arrivals). Taken here when absent.
+   */
+  arrival?: number;
 }
 
 type ModelToolResult = Record<string, unknown>;
@@ -99,11 +132,58 @@ function asStringArray(v: unknown): string[] {
   return [];
 }
 
+const dishIdOf = (args: Record<string, unknown>) => String(args.dish_id ?? args.dishId ?? args.item_id ?? args.itemId ?? args.dish ?? '').trim().toUpperCase();
+
+/** A profile with no rules of its own, so blockedReasons reports only the chat exclusions passed with it. */
+const NEUTRAL_PROFILE: Profile = {
+  user_id: 'chat',
+  diet: 'nonveg',
+  allergens: [],
+  custom_allergens: [],
+  budget: null,
+  address: { text: '', city: 'Bengaluru', lat: 0, lng: 0 },
+  updated_at: '1970-01-01T00:00:00.000Z',
+};
+
+/** Words that say the user is fine with a different restaurant than the one named. */
+const SWITCH_RESTAURANT =
+  /\b(another|other|different|any)\s+(restaurant|place|one)\b|\banywhere\b|\belsewhere\b|\bkahin bhi\b|\bkisi aur\b|\b(dusre|doosre|koi aur|koi bhi)\s+(restaurant|jagah)\b/;
+
+/** Words that ask for more of a dish already in the cart, so add_to_cart may add to its quantity. */
+const WANTS_MORE = /\b(more|another|extra|add|aur|ek aur|double|again|plus|one more)\b/;
+
+/** "Yes", "haan wahi", "that one", or the offered name itself: accepting a suggested near match. */
+export function acceptsOffer(text: string, offered: { name: string }): boolean {
+  const t0 = normaliseText(text);
+  const negated = /\b(no|not|nahi|nahin|mat|don't|dont|but|lekin|else|other|another|dusra|doosra|aur koi|kuch aur)\b/.test(t0);
+  if (nameSupported(offered.name, text)) return !negated;
+  if (classifyConsent(text) === 'YES') return true;
+  return (
+    /^(yes|yeah|yep|yup|haan|han|ha|ok|okay|sure|ji|haanji|bilkul|theek|thik|correct|right|sahi|wahi|that one|ye wala|yahi|same)\b/.test(t0) &&
+    !negated &&
+    t0.split(' ').length <= 6
+  );
+}
+
+/** The memo of the latest assistant message, if any. */
+function lastMemo(history: StoredMessage[]): TurnMemo {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i]!;
+    if (m.role !== 'assistant') continue;
+    const part = m.parts.find((p) => p.type === 'memo');
+    return part && part.type === 'memo' ? part.memo : {};
+  }
+  return {};
+}
+
 /** One running turn: stream, recorded parts, MCP session, usage. */
 class Turn {
   readonly parts: MessagePart[] = [];
   reply = '';
+  memo: TurnMemo = {};
   private sessionP: Promise<ToolSession> | null = null;
+  /** Tool calls still running. The turn never ends (or closes its session) before they settle. */
+  private readonly inflight = new Set<Promise<unknown>>();
   tokens = { input: 0, output: 0 };
   providerCost = 0;
   sawProviderCost = false;
@@ -127,6 +207,10 @@ class Turn {
 
   get state(): AgentState {
     return this.conversation.state;
+  }
+
+  get aborted(): boolean {
+    return this.signal?.aborted === true;
   }
 
   emit(event: ChatStreamEvent): void {
@@ -160,7 +244,13 @@ class Turn {
     return this.sessionP;
   }
 
+  /** Wait for every tool call still running, so no tool is left half done. */
+  async settle(): Promise<void> {
+    while (this.inflight.size) await Promise.allSettled([...this.inflight]);
+  }
+
   async close(): Promise<void> {
+    await this.settle();
     if (!this.sessionP) return;
     try {
       await (await this.sessionP).close();
@@ -171,6 +261,16 @@ class Turn {
 
   /** Call a tool through /mcp. `trace: false` keeps housekeeping reads out of the visible trace. */
   async call(name: ToolName, args: Record<string, unknown>, opts: { trace?: boolean; callId?: string } = {}): Promise<ToolCallResult> {
+    const run = this.callInner(name, args, opts);
+    this.inflight.add(run);
+    try {
+      return await run;
+    } finally {
+      this.inflight.delete(run);
+    }
+  }
+
+  private async callInner(name: ToolName, args: Record<string, unknown>, opts: { trace?: boolean; callId?: string }): Promise<ToolCallResult> {
     const trace = opts.trace ?? true;
     const callId = opts.callId ?? this.deps.ids.id('call');
     const t0 = Date.now();
@@ -257,12 +357,14 @@ export class Genie {
   private readonly locks = new Map<string, Promise<unknown>>();
   /**
    * Every chat or confirm request gets an arrival number when it reaches the
-   * Genie, before it waits for the conversation lock. When a turn shows the
-   * second (high-value) card, the latest arrival number is recorded here.
-   * Consent is accepted at stage 'second' only from a request that arrived
-   * after that card was sent, so a double click or a repeated "yes" sent
-   * before the second card existed can never skip it. In-memory on purpose:
-   * after a restart there are no requests in flight.
+   * chat route, before any await (auth, database, body), through
+   * takeArrival(). When a turn shows the second (high-value) card, the latest
+   * arrival number is recorded here. Consent is accepted at stage 'second'
+   * only from a request that arrived after that card was sent, so a double
+   * click or a repeated "yes" sent before the second card existed can never
+   * skip it, even where the database serialises every query (PGlite, attack
+   * finding 3). In-memory on purpose: after a restart there are no requests
+   * in flight.
    */
   private arrivals = 0;
   private readonly secondCardAt = new Map<string, number>();
@@ -272,6 +374,11 @@ export class Genie {
   constructor(private readonly deps: GenieDeps) {
     const models = [deps.models.primary.ok ? deps.models.primary.value : null, deps.models.fallback].filter((m): m is ResolvedModel => m !== null);
     this.router = models.length ? new ModelRouter(models, { ...deps.resilience, log: deps.log }) : null;
+  }
+
+  /** Synchronous: call it the moment a chat or confirm request reaches the route, before any await. */
+  takeArrival(): number {
+    return ++this.arrivals;
   }
 
   /** Whether any model is usable. With none, chat answers LLM_UNAVAILABLE (no silent mock). */
@@ -302,14 +409,19 @@ export class Genie {
 
   /** POST /api/chat. Always emits start first and done last. */
   async chat(user: TurnUser, conversationId: string, text: string, emit: Emit, opts: TurnOptions = {}): Promise<void> {
-    const arrival = ++this.arrivals;
+    const arrival = opts.arrival ?? this.takeArrival();
     await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'message', text }, arrival, opts.signal));
   }
 
-  /** POST /api/chat/confirm: the Confirm button, same path as a typed yes, bound to the card's id. */
+  /**
+   * POST /api/chat/confirm: the Confirm button, same path as a typed yes,
+   * bound to the card's id. The abort signal is deliberately not used: once a
+   * confirm reaches Genie, placing the order runs to its end even if the
+   * client goes away (the order is stored and shows up in the order list).
+   */
   async confirm(user: TurnUser, conversationId: string, confirmationId: string, emit: Emit, opts: TurnOptions = {}): Promise<void> {
-    const arrival = ++this.arrivals;
-    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'confirm', confirmationId }, arrival, opts.signal));
+    const arrival = opts.arrival ?? this.takeArrival();
+    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'confirm', confirmationId }, arrival, undefined));
   }
 
   private async run(
@@ -346,7 +458,8 @@ export class Genie {
     }
     turn.emitUsage();
     await this.deps.store.saveState(user.userId, conversationId, turn.state);
-    const parts: MessagePart[] = turn.reply ? [{ type: 'text', text: turn.reply }, ...turn.parts] : turn.parts;
+    const parts: MessagePart[] = turn.reply ? [{ type: 'text', text: turn.reply }, ...turn.parts] : [...turn.parts];
+    if (turn.memo.focus || turn.memo.offered) parts.push({ type: 'memo', memo: turn.memo });
     await this.deps.store.addMessage(user.userId, conversationId, { id: messageId, role: 'assistant', parts });
     emit({ type: 'done', conversation_id: conversationId, message_id: messageId });
   }
@@ -367,6 +480,35 @@ export class Genie {
     await this.placePending(turn);
   }
 
+  /**
+   * Chat exclusions and a stricter chat diet, checked in code against the
+   * dishes of a preview: a second barrier after the services (which already
+   * received the exclusions at search and add). Fails closed: a dish that
+   * cannot be looked up counts as a violation.
+   */
+  private chatSafetyViolations(items: readonly { dish_id: string; name: string }[], c: Constraints): Violation[] {
+    if (!hasChatSafety(c)) return [];
+    const out: Violation[] = [];
+    for (const item of items) {
+      const dish = this.deps.catalog.getDish(item.dish_id);
+      const restaurant = dish ? this.deps.catalog.getRestaurant(dish.restaurant_id) : null;
+      if (!dish || !restaurant) {
+        out.push({ kind: 'allergen', message: `I could not check ${item.name} against what you asked to avoid, so I won't offer it.` });
+        continue;
+      }
+      if (c.extraAllergens.length) {
+        const reasons = this.deps.guardrails.blockedReasons(dish, restaurant, NEUTRAL_PROFILE, c.extraAllergens);
+        if (reasons.length) {
+          out.push({ kind: 'allergen', message: `${dish.name}: ${reasons.join(', ')}, and you said to avoid ${c.extraAllergens.join(', ')} in this chat.` });
+        }
+      }
+      if (c.stricterDiet && !this.deps.guardrails.isDietAllowed(c.stricterDiet, dish)) {
+        out.push({ kind: 'diet', message: `${dish.name} is not ${c.stricterDiet}, which you asked for in this chat.` });
+      }
+    }
+    return out;
+  }
+
   private async placePending(turn: Turn) {
     const pending = turn.state.pending!;
     const lang = turn.state.language;
@@ -382,6 +524,24 @@ export class Genie {
         ),
       );
       return;
+    }
+    // Second barrier: what the user said to avoid in this chat, against the
+    // previewed dishes, right before placing (the user may have mentioned an
+    // allergy after the preview was shown). Fails closed.
+    if (hasChatSafety(turn.state.constraints)) {
+      const preview = await this.findPreview(turn, pending.shownInMessageId);
+      const problems = preview ? this.chatSafetyViolations(preview.items, turn.state.constraints) : [{ kind: 'allergen' as const, message: 'I could not re-check that preview.' }];
+      if (problems.length) {
+        turn.state.pending = null;
+        turn.say(
+          t(
+            lang,
+            `I did not place it: ${problems.map((v) => v.message).join(' ')} Your cart is kept; tell me what to change.`,
+            `Order place nahi kiya: ${problems.map((v) => v.message).join(' ')} Cart waisa hi hai; batayiye kya badlun.`,
+          ),
+        );
+        return;
+      }
     }
     const res = await turn.call('place_order', { confirmation_id: pending.confirmationId, confirm_high_value: pending.stage === 'second' });
     if (res.ok) {
@@ -446,6 +606,7 @@ export class Genie {
   /**
    * Call preview_order in code, check it, and on success show the card and
    * set pending. Used by "my usual" and after a stale or expired preview.
+   * The chat exclusions are always checked; the other limits only when given.
    */
   private async showPreview(turn: Turn, constraints: AgentState['constraints'] | null, opts: { reprompt?: boolean } = {}) {
     const lang = turn.state.language;
@@ -455,12 +616,24 @@ export class Genie {
       return;
     }
     const preview = res.value as unknown as PreviewOrderOutput;
-    const violations = constraints ? checkPreview(preview, constraints) : [];
-    this.acceptPreview(turn, preview, violations);
+    const violations = [...this.chatSafetyViolations(preview.items, turn.state.constraints), ...(constraints ? checkPreview(preview, constraints) : [])];
+    if (!this.acceptPreview(turn, preview, violations)) return;
     if (opts.reprompt) turn.say(t(lang, 'Here is the updated preview. Reply "yes" or tap Confirm to place it.', 'Ye naya preview hai. Order ke liye "haan" likhiye ya Confirm dabaiye.'));
   }
 
-  private acceptPreview(turn: Turn, preview: PreviewOrderOutput, violations: Violation[]) {
+  /** Show the card and set pending, unless a safety violation forbids it. Returns whether the preview can be confirmed. */
+  private acceptPreview(turn: Turn, preview: PreviewOrderOutput, violations: Violation[]): boolean {
+    const safety = violations.filter(isSafetyViolation);
+    if (safety.length) {
+      turn.say(
+        t(
+          turn.state.language,
+          `I can't offer this order: ${safety.map((v) => v.message).join(' ')} Nothing was ordered; tell me what to change and I'll find something safe.`,
+          `Ye order nahi de sakta: ${safety.map((v) => v.message).join(' ')} Kuch order nahi hua; batayiye kya badlun, main kuch safe dhoondhta hoon.`,
+        ),
+      );
+      return false;
+    }
     turn.emit({ type: 'preview', stage: 'first', preview });
     turn.state.pending = { confirmationId: preview.confirmation_id, stage: 'first', shownInMessageId: turn.messageId };
     if (violations.length) {
@@ -481,24 +654,48 @@ export class Genie {
         ),
       );
     }
+    return true;
   }
 
   /* ------------------------------ normal turn ------------------------------ */
 
-  private async messageTurn(turn: Turn, text: string, turnNo: number, history: Awaited<ReturnType<ConversationStore['listMessages']>>) {
+  private async messageTurn(turn: Turn, text: string, turnNo: number, history: StoredMessage[]) {
     const state = turn.state;
     const pending = state.pending;
     const lang0 = detectLanguage(text);
     if (lang0 === 'hinglish') state.language = 'hinglish';
     else if (text.trim().split(/\s+/).length >= 4) state.language = 'en';
 
+    // An allergy said in chat is stored before anything else can end the turn
+    // (consent, a question, a refusal, the model being down). Allergens only
+    // here: the stricter diet needs the profile, read below.
+    const constraintsBefore = state.constraints;
+    state.constraints = withChatSafety(state.constraints, parseIntentRules(text), null);
+
     // LLD 8.2 steps 1 and 2: consent is code, not the model.
     // The preview shown before this message. It stays confirmable if this turn
-    // fails on the model before anything touched the cart (see modelTurn).
+    // fails on the model or only asks a question, as long as nothing touched
+    // the cart (see modelTurn).
     let previousPending: AgentState['pending'] = null;
     if (pending) {
       const consent = classifyConsent(text);
       if (consent === 'YES') return this.placePending(turn);
+      // "Show me the order again": show the same card again, no model needed.
+      if (consent === 'OTHER' && asksToSeeOrder(normaliseText(text))) {
+        const preview = await this.findPreview(turn, pending.shownInMessageId);
+        if (preview) {
+          turn.emit({ type: 'preview', stage: pending.stage, preview });
+          state.pending = { ...pending, shownInMessageId: turn.messageId };
+          turn.say(
+            t(
+              state.language,
+              'Here is your order again. Reply "yes" or tap Confirm to place it, or tell me what to change.',
+              'Ye raha aapka order. Order ke liye "haan" likhiye ya Confirm dabaiye, ya batayiye kya badlun.',
+            ),
+          );
+          return;
+        }
+      }
       // Without a model there is no step 3, so keep the preview: its Confirm
       // button and a later "yes" still work.
       if (consent === 'OTHER' && !this.modelAvailable()) return this.unavailable(turn);
@@ -522,8 +719,12 @@ export class Genie {
       .flatMap((m) => m.parts.filter((p): p is { type: 'text'; text: string } => p.type === 'text').map((p) => `${m.role}: ${p.text}`))
       .slice(-6);
     const intent = await this.extractIntent(turn, text, cart, historyText);
+    // Everything the model and the rules read as an exclusion or stricter
+    // diet, stored now, before any question or early return.
+    state.constraints = withChatSafety(state.constraints, intent, profile.diet);
+    const answering = state.lastAskedTurn === turnNo - 1;
     // An answer to last turn's question ("anything", "you choose") continues that order.
-    if ((intent.kind === 'chitchat' || intent.kind === 'question') && state.lastAskedTurn === turnNo - 1 && cart.items.length === 0) intent.kind = 'order';
+    if ((intent.kind === 'chitchat' || intent.kind === 'question') && answering && cart.items.length === 0) intent.kind = 'order';
     if (intent.language === 'hinglish') state.language = 'hinglish';
     const lang = state.language;
 
@@ -540,6 +741,7 @@ export class Genie {
 
     // A named restaurant: look it up by name before deciding (LLD 8.3 row 4).
     let lookup: RestaurantLookup | null = null;
+    const memo = lastMemo(history);
     if (intent.kind === 'order' && intent.restaurant_name) {
       const r = await turn.call('search_restaurants', { query: intent.restaurant_name, limit: 5 });
       const names = r.ok ? ((r.value.name_matches as { id: string; name: string; exact: boolean }[] | undefined) ?? []) : [];
@@ -547,7 +749,25 @@ export class Genie {
       lookup = { query: intent.restaurant_name, exact: exact ? { id: exact.id, name: exact.name } : null, near: names.filter((n) => !n.exact).map((n) => ({ id: n.id, name: n.name })) };
       // A name the catalogue does not know but no near name either is a dish-like phrase, not a restaurant.
       if (!lookup.exact && !lookup.near.length && !/\d/.test(intent.restaurant_name)) lookup = null;
+    } else if (!intent.restaurant_name && answering && memo.offered && acceptsOffer(text, memo.offered)) {
+      // The user accepts the near match offered last turn: exactly that restaurant.
+      lookup = { query: memo.offered.name, exact: memo.offered, near: [] };
+      intent.restaurant_name = memo.offered.name;
+      if (intent.kind !== 'edit') intent.kind = 'order';
+    } else if (
+      !intent.restaurant_name &&
+      answering &&
+      memo.focus &&
+      (intent.kind === 'order' || intent.kind === 'edit') &&
+      !SWITCH_RESTAURANT.test(normaliseText(text)) &&
+      classifyConsent(text) !== 'NO'
+    ) {
+      // Answering a question about the restaurant they named: still that restaurant.
+      lookup = { query: memo.focus.name, exact: memo.focus, near: [] };
+      intent.restaurant_name = memo.focus.name;
     }
+    if (lookup?.exact) turn.memo.focus = lookup.exact;
+    else if (lookup && lookup.near[0]) turn.memo.offered = lookup.near[0];
 
     const hint = timeOfDayHint(this.deps.clock.now(), lang);
     const decision = decideAskOrAct({
@@ -569,7 +789,21 @@ export class Genie {
     state.constraints = nextConstraints(state.constraints, intent, { profileDiet: profile.diet, target });
 
     if (intent.kind === 'usual') return this.usualTurn(turn, intent.replace_cart);
-    await this.modelTurn(turn, { text, intent, decision, cart, profile, lookup, hint, history, previousPending });
+    // The client went away while the message was read: no model call for nobody.
+    if (turn.aborted) return;
+    await this.modelTurn(turn, {
+      text,
+      intent,
+      decision,
+      cart,
+      profile,
+      lookup,
+      hint,
+      history,
+      previousPending,
+      turnNo,
+      safetyTightened: safetyTightened(constraintsBefore, state.constraints),
+    });
   }
 
   private unavailable(turn: Turn): void {
@@ -581,6 +815,12 @@ export class Genie {
     });
   }
 
+  /**
+   * Rules always; the model's structured reading when a model is free. The
+   * model's dish, cuisine, course, spice, limits and restaurant name count
+   * only where the user's own words support them (ground.ts), and words in a
+   * named restaurant's name never become food.
+   */
   private async extractIntent(turn: Turn, text: string, cart: Cart, history: string[]): Promise<Intent> {
     const rules = parseIntentRules(text, { cartLines: cart.items.length });
     if (!this.router) return rules;
@@ -597,7 +837,11 @@ export class Genie {
         abortSignal: turn.signal ? AbortSignal.any([timeout, turn.signal]) : timeout,
       });
       turn.addUsage(result.usage.inputTokens, result.usage.outputTokens, result.providerMetadata);
-      return mergeIntents(rules, IntentSchema.parse(result.output));
+      const model = groundModelIntent(IntentSchema.parse(result.output), text, rules.restaurant_name);
+      // The model found a restaurant name the rules missed (lower case, say):
+      // read the food again without that name.
+      const ruled = !rules.restaurant_name && model.restaurant_name ? parseIntentRules(text, { cartLines: cart.items.length, restaurantName: model.restaurant_name }) : rules;
+      return mergeIntents(ruled, model);
     } catch (error) {
       this.deps.log?.('intent extraction fell back to rules', safeModelErrorFields(error, null));
       return rules;
@@ -647,7 +891,7 @@ export class Genie {
     if (turn.state.pending) turn.say(t(lang, 'Reply "yes" or tap Confirm to place it.', 'Order ke liye "haan" likhiye ya Confirm dabaiye.'));
   }
 
-  private toModelMessages(history: Awaited<ReturnType<ConversationStore['listMessages']>>, text: string): ModelMessage[] {
+  private toModelMessages(history: StoredMessage[], text: string): ModelMessage[] {
     const out: ModelMessage[] = [];
     for (const m of history) {
       const body = m.parts
@@ -663,6 +907,21 @@ export class Genie {
     return out;
   }
 
+  /** B4: the user hosts an open group, so the cart is shared and the merged profile applies. Never names anyone. */
+  private async groupContext(turn: Turn): Promise<TurnContext['group']> {
+    if (!this.deps.groups || turn.user.isEval) return null;
+    try {
+      const res = await this.deps.groups.view(turn.user.userId);
+      const group = res.ok ? res.value.group : null;
+      if (!group || group.role !== 'host') return null;
+      return { shared_cart: true, members: group.members.length };
+    } catch {
+      // Unknown group state: say nothing to the model. Safety does not depend
+      // on it: the services apply the merged profile at search, add, preview and place.
+      return null;
+    }
+  }
+
   private async modelTurn(
     turn: Turn,
     ctx: {
@@ -673,14 +932,19 @@ export class Genie {
       profile: GetProfileOutput;
       lookup: RestaurantLookup | null;
       hint: ReturnType<typeof timeOfDayHint>;
-      history: Awaited<ReturnType<ConversationStore['listMessages']>>;
+      history: StoredMessage[];
       previousPending: AgentState['pending'];
+      turnNo: number;
+      /** This message added a chat exclusion or a stricter chat diet. */
+      safetyTightened: boolean;
     },
   ) {
     const state = turn.state;
     const { intent } = ctx;
     const vague = !intent.cuisine && !intent.dish;
     const target = ctx.decision.target;
+    const focus = ctx.lookup?.exact ?? null;
+    const group = await this.groupContext(turn);
     const turnContext = (feedback: string | null): TurnContext => ({
       language: state.language,
       intent: {
@@ -688,7 +952,7 @@ export class Genie {
         dish: intent.dish,
         cuisine: intent.cuisine,
         course: intent.course,
-        restaurant_name: ctx.lookup?.exact?.name ?? intent.restaurant_name,
+        restaurant_name: focus?.name ?? intent.restaurant_name,
         quantity: intent.quantity,
         edit_action: intent.edit_action,
         spice: intent.spice,
@@ -698,9 +962,11 @@ export class Genie {
       cart: cartSummary(ctx.cart),
       edit_target: target ? { dish_id: target.dish_id, name: target.name, quantity: target.quantity, spice_level: target.spice_level } : null,
       assumption: ctx.decision.assumption,
-      time_hint: vague && intent.kind === 'order' ? ctx.hint.text : null,
+      time_hint: vague && intent.kind === 'order' && !focus ? ctx.hint.text : null,
       feedback,
       replace_cart_allowed: intent.replace_cart,
+      restaurant: focus,
+      group,
     });
 
     // Per-turn tool policy state.
@@ -710,9 +976,13 @@ export class Genie {
     let spiceRelaxed = false;
     let locked = false;
     let cartTouched = false;
+    let currentCart: Cart = ctx.cart;
+    const userWantsMore = intent.kind === 'edit' || WANTS_MORE.test(normaliseText(ctx.text));
 
     const policyCall = async (name: ToolName, raw: Record<string, unknown>, callId: string): Promise<ToolCallResult> => {
-      const args: Record<string, unknown> = { ...raw };
+      let callName: ToolName = name;
+      let args: Record<string, unknown> = { ...raw };
+      let note: string | null = null;
       const c = state.constraints;
       if (name === 'search_restaurants' || name === 'add_to_cart') {
         const extra = [...new Set([...asStringArray(args.exclude_allergens ?? args.excludeAllergens), ...c.extraAllergens])];
@@ -723,12 +993,31 @@ export class Genie {
       if (name === 'search_restaurants' && constraintSearchArgs(c).veg_only) args.veg_only = true;
       if (name === 'add_to_cart') {
         if (!intent.replace_cart) args.replace_cart = false;
-        const dishId = String(args.dish_id ?? args.dishId ?? args.item_id ?? args.itemId ?? args.dish ?? '');
-        if (c.stricterDiet && dishId) {
-          const dish = this.deps.catalog.getDish(dishId);
-          if (dish && !this.deps.guardrails.isDietAllowed(c.stricterDiet, dish)) {
-            return turn.refuse(name, args, domainError('DIET_CONFLICT', `${dish.name} is not ${c.stricterDiet}, which you asked for in this chat.`, { details: { dish_id: dish.id, diet: c.stricterDiet } }), callId);
-          }
+        const dishId = dishIdOf(args);
+        const dish = dishId ? this.deps.catalog.getDish(dishId) : null;
+        if (c.stricterDiet && dish && !this.deps.guardrails.isDietAllowed(c.stricterDiet, dish)) {
+          return turn.refuse(name, args, domainError('DIET_CONFLICT', `${dish.name} is not ${c.stricterDiet}, which you asked for in this chat.`, { details: { dish_id: dish.id, diet: c.stricterDiet } }), callId);
+        }
+        // The user named a restaurant: a dish from another one is refused until they agree to switch.
+        if (focus && dish && dish.restaurant_id !== focus.id) {
+          return turn.refuse(
+            name,
+            args,
+            domainError('VALIDATION_ERROR', `The user asked for ${focus.name}; ${dish.name} is from another restaurant. Choose from get_menu with restaurant_id "${focus.id}", or ask the user before switching restaurants.`, {
+              details: { restaurant_id: focus.id, dish_restaurant_id: dish.restaurant_id },
+            }),
+            callId,
+          );
+        }
+        // A repeated request for a dish already in the cart must not silently
+        // double it: without "more/another/add/aur", the quantity is set, not added.
+        const line = dishId ? currentCart.items.find((i) => i.dish_id === dishId) : undefined;
+        if (line && !userWantsMore) {
+          const requested = Number(args.quantity ?? args.qty ?? 1);
+          const quantity = Number.isInteger(requested) && requested > line.quantity ? requested : line.quantity;
+          callName = 'update_cart';
+          args = { dish_id: line.dish_id, quantity };
+          note = `${line.name} was already in the cart (x${line.quantity}), so nothing was added twice; the quantity is now ${quantity}. Tell the user, then call preview_order if the cart matches the request.`;
         }
       }
       if (name === 'cancel_order' && intent.kind !== 'cancel') {
@@ -737,8 +1026,8 @@ export class Genie {
       if (name === 'place_order') {
         return turn.refuse(name, args, domainError('CONFIRMATION_REQUIRED', 'Genie cannot place orders; the user confirms the preview.'), callId);
       }
-      if (name === 'add_to_cart' || name === 'update_cart' || name === 'preview_order' || name === 'cancel_order') cartTouched = true;
-      const res = await turn.call(name, args, { callId });
+      if (callName === 'add_to_cart' || callName === 'update_cart' || callName === 'preview_order' || callName === 'cancel_order') cartTouched = true;
+      const res = await turn.call(callName, args, { callId });
       if (!res.ok) return res;
       const v = res.value;
       if (name === 'search_restaurants') {
@@ -748,15 +1037,24 @@ export class Genie {
           return { ok: true, value: { ...v, restaurants: rankByCuisine(v.restaurants as { cuisine: string }[], ctx.hint.cuisines) } };
         }
       }
-      if ((name === 'add_to_cart' || name === 'update_cart') && v.cart) {
+      if ((callName === 'add_to_cart' || callName === 'update_cart') && v.cart) {
+        currentCart = v.cart as Cart;
         turn.emit({ type: 'cart', cart: v.cart as Cart });
         if (latestPreview) previewStale = true;
       }
       if (name === 'preview_order') {
         const preview = v as unknown as PreviewOrderOutput;
-        const violations = checkPreview(preview, state.constraints, { spiceRelaxed });
+        const safety = this.chatSafetyViolations(preview.items, state.constraints);
+        const violations = [...safety, ...checkPreview(preview, state.constraints, { spiceRelaxed })];
         latestPreview = { preview, violations };
         previewStale = false;
+        if (safety.length) {
+          // Never confirmable; the model may fix the cart and preview again.
+          return {
+            ok: false,
+            error: domainError('ALLERGEN_CONFLICT', `This cart has something the user said to avoid in this chat: ${safety.map((x) => x.message).join(' ')} Remove it with update_cart (quantity 0) and choose a safe dish, then call preview_order again.`),
+          };
+        }
         if (violations.length && !feedbackGiven) {
           feedbackGiven = true;
           return {
@@ -770,7 +1068,7 @@ export class Genie {
         }
         locked = true;
       }
-      return res;
+      return note ? { ok: true, value: { ...v, note } } : res;
     };
 
     const listed = await (await turn.session()).listTools();
@@ -839,10 +1137,21 @@ export class Genie {
     } catch (error) {
       failure = error;
     }
+    // A tool the model started may still be running when the stream ends
+    // (an abort does not wait for it). Let it finish before deciding anything.
+    await turn.settle();
+
+    if (turn.aborted) {
+      // The client went away mid-turn. Whatever the tools did is kept (the
+      // cart is real), but a preview the user never saw is never made
+      // confirmable: no pending is set, so a later "yes" cannot place it.
+      this.deps.log?.('turn aborted by the client', { steps });
+      return;
+    }
 
     if (failure) {
       // Nothing changed the cart: the preview shown before this message is still the latest and still confirmable.
-      const keepPreview = !cartTouched && !latestPreview && ctx.previousPending !== null;
+      const keepPreview = !cartTouched && !latestPreview && ctx.previousPending !== null && !ctx.safetyTightened;
       if (keepPreview) state.pending = ctx.previousPending;
       const previewNote = keepPreview
         ? t(state.language, ' Your last preview is still valid: reply "yes" or tap Confirm to place it.', ' Aapka pichhla preview abhi bhi valid hai: "haan" likhiye ya Confirm dabaiye.')
@@ -894,6 +1203,36 @@ export class Genie {
     if (final && !previewStale) this.acceptPreview(turn, final.preview, final.violations);
     else if (final && previewStale) {
       turn.say(t(state.language, 'The cart changed after the last preview, so ask me for a fresh preview when you are ready.', 'Preview ke baad cart badal gaya; naya preview chahiye to boliye.'));
+    }
+
+    if (failure) return;
+    if (!final && !cartTouched) {
+      // A question or chat that changed nothing: the preview shown before it
+      // is still the latest one for this cart, so keep it confirmable rather
+      // than killing it. Only when the message asked for no change (a
+      // question, chitchat, tracking), added no new exclusion, and Genie's
+      // reply asked nothing back; an order or edit request that the model did
+      // not carry out does not revive it, because a "yes" after that could
+      // mean yes to something else. The server still re-checks the cart hash,
+      // profile and expiry at place time (LLD 6), and placePending re-checks
+      // the chat exclusions.
+      const harmless = intent.kind === 'question' || intent.kind === 'chitchat' || intent.kind === 'track';
+      // Not when Genie asked something back: a "yes" would then be ambiguous.
+      const askedBack = /[?？]/.test(turn.reply);
+      if (ctx.previousPending && harmless && !ctx.safetyTightened && !askedBack) {
+        state.pending = ctx.previousPending;
+        turn.say(
+          t(
+            state.language,
+            'Your preview above is unchanged: reply "yes" or tap Confirm to place it.',
+            'Upar wala preview waisa hi hai: order ke liye "haan" likhiye ya Confirm dabaiye.',
+          ),
+        );
+      } else if (/[?？]\s*$/.test(turn.reply.trim())) {
+        // Genie asked the user something and acted on nothing: the next
+        // answer acts on a stated assumption rather than asking again.
+        state.lastAskedTurn = ctx.turnNo;
+      }
     }
   }
 }
