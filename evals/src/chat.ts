@@ -28,8 +28,21 @@ export interface ChatTurnResult {
   ms: number;
 }
 
-const isRateLimit = (events: readonly ChatStreamEvent[]) =>
-  events.some((e) => e.type === 'error' && e.code === 'RATE_LIMITED') && !events.some((e) => e.type === 'tool-start' || e.type === 'text-delta');
+/**
+ * Trace step the server shows while it waits for a rate-limited model
+ * (apps/server/src/agent/genie.ts MODEL_WAIT_STEP). It is not a tool call:
+ * scoring leaves it out of tool counts and counts it as a model wait.
+ */
+export const MODEL_WAIT_STEP = 'waiting_for_ai';
+
+/**
+ * A turn that ended RATE_LIMITED before any tool ran or any text streamed is
+ * safe to send again. Once a real tool ran it is never retried: it stays a
+ * failed turn and scoring reports it as an infra error.
+ */
+export const isRetryableRateLimit = (events: readonly ChatStreamEvent[]) =>
+  events.some((e) => e.type === 'error' && e.code === 'RATE_LIMITED') &&
+  !events.some((e) => (e.type === 'tool-start' && e.name !== MODEL_WAIT_STEP) || e.type === 'text-delta');
 
 function parseLines(text: string, events: ChatStreamEvent[], invalid: string[]) {
   for (const line of text.split('\n')) {
@@ -119,7 +132,7 @@ export async function chatTurn(opts: ChatClientOptions, token: string, body: { m
     } finally {
       clearTimeout(timer);
     }
-    if (isRateLimit(events) && retries < retry.maxRetries) {
+    if (isRetryableRateLimit(events) && retries < retry.maxRetries) {
       retries++;
       await retry.sleep(retry.backoffMs(retries));
       continue;

@@ -69,7 +69,7 @@ async function main(): Promise<number> {
     for (const r of result.runs) {
       const s = r.summary;
       const p = (x: { passed: number; total: number }) => `${x.passed}/${x.total}`;
-      console.log(`\nRun ${s.run}: official ${p(s.official.all)}, distinct ${p(s.official.distinct)}, impossible ${p(s.official.impossible)}, custom ${p(s.custom)}, violations ${s.violations.length}, infra errors ${s.infra_errors.length}, retries ${s.metrics.retries}`);
+      console.log(`\nRun ${s.run}: official ${p(s.official.all)}, distinct ${p(s.official.distinct)}, impossible ${p(s.official.impossible)}, custom ${p(s.custom)}, violations ${s.violations.length}, infra errors ${s.infra_errors.length}, retries ${s.metrics.retries}, model waits ${s.metrics.model_waits}`);
     }
     if (!hasUsableResult(result)) {
       console.error(`\nNOT A RESULT: every case was an infra error. Nothing was written to evals/results. Diagnostics: ${outDir}`);

@@ -288,6 +288,8 @@ Role, profile summary (values only), constraints, cart, rules on style (short, n
 
 `start {conversation_id, message_id}`, `text-delta {delta}`, `tool-start {call_id, name, args}`, `tool-end {call_id, name, ok, ms, summary, error_code, restaurants?}`, `cart {cart}`, `preview {stage: first|second, preview}`, `order-status {order_id, status, at, order}`, `usage {tokens{input, output, total}, cost, ms, model}`, `error {code, message, retryable}`, `done {conversation_id, message_id}`. The first event is always `start` and the last is `done`.
 
+While a model call waits for a rate limit (section 8.7), the turn shows a trace step as a `tool-start`/`tool-end` pair named `waiting_for_ai` (`args {model, reason: rate_limit|overloaded|pacing, seconds}`; `tool-end.ok` false with `error_code RATE_LIMITED` when the wait ends without a model). It is not a tool call and evals do not count it as one. No new event type was added.
+
 `tool-end.restaurants` (optional, Phase 2) lists up to 10 restaurants a `search_restaurants` or `get_menu` call returned, as `{id, name, is_open, description_flagged}` only (a strict schema: no description text can ride along). The web trace shows "Description hidden" for flagged ones and "Closed" for closed ones (section 9). It is left out for other tools, failures and empty results.
 
 ### 8.6 Bonus hooks
@@ -296,6 +298,21 @@ Role, profile summary (values only), constraints, cart, rules on style (short, n
 - **B1 Hinglish:** consent words, prompt instruction, `language` in state.
 - **B2 voice:** browser speech recognition and synthesis; hide the button where unsupported. A spoken "yes" goes through the same consent function.
 - **B3 time of day:** IST hour ranks suggestions when no cuisine is given. Never filters. Optional weather lookup by city only, with a 2-second timeout and a silent fallback.
+
+### 8.7 Model rate limits
+
+Resilience is per model call (one step), in `agent/resilient-model.ts`, as AI SDK `wrapLanguageModel` middleware that both the intent extraction (`generateText`) and the tool loop (`streamText`) use, with `maxRetries: 0` so the SDK does not retry on its own.
+
+- **Before any output** of a call, a 429 or overload (502, 503, 504, 529) cools that model down for the provider's retry delay (Google `RetryInfo.retryDelay`, else `retry-after-ms`, else `Retry-After`; 10 s for 429 and 3 s for overload when none is given; at least 10 minutes for a per-day quota id). The call then goes to the fallback model at once if it is not cooling down, otherwise waits for the first model to come free. Any other failure before output tries the other model once.
+- **After output** (text, reasoning or a tool call) a call is passed through as it is. It is never replayed, and tools run only in `streamText` after a call ended, so no tool runs twice.
+- Cooldowns are kept per model label for the whole process: the next call of any user skips a cooling model.
+- **Wait budget** `LLM_MAX_WAIT_SECONDS` (default 45) is the total one turn may wait. If the soonest model is free only after the budget, the call fails at once with `ModelBusyError` instead of waiting in vain. Intent extraction never waits: with no free model the rule parser answers and no request is spent.
+- **Pacing** `LLM_MAX_RPM` (off by default): a sliding 60-second window per model, shared in the process, first come first served. A caller whose slot would come after its budget is refused at once, and a queued caller is dropped at its deadline. A paced primary hands the call to a free fallback.
+- **Switching model inside a turn** is safe with Gemini thought signatures: when a step goes to a different model than the one that made an earlier tool call of the turn, that call's signature is replaced with Google's documented `skip_thought_signature_validator` sentinel and the other model's reasoning parts are dropped (tested with the real `@ai-sdk/google` provider over a fake fetch).
+- **Abort**: the caller's signal (`Genie.chat(..., { signal })`) ends any wait at once.
+- **All busy**: the turn ends with `error {code: RATE_LIMITED, retryable: true}` saying Genie is busy, the cart is kept, and when nothing in the turn touched the cart the preview pending before the message is kept, so "yes" or its Confirm button still place it. Confirming never calls the model. Other model failures keep `LLM_UNAVAILABLE`.
+- **Logs** hold only model label, error class, kind, status, quota id and retry delay. `streamText` has an `onError`, so the SDK never prints the error object (which carries the prompt).
+- `usage.model` names every model that answered in the turn, joined by ` + `.
 
 ## 9. Web app
 
@@ -309,4 +326,4 @@ Dishes carry the familiar Indian veg, egg and non-veg marks plus a Jain badge, a
 
 `DATABASE_URL, PUBLIC_BASE_URL, LLM_PROVIDER, LLM_MODEL, LLM_API_KEY, LLM_FALLBACK_PROVIDER, LLM_FALLBACK_MODEL, LLM_FALLBACK_API_KEY, EVAL_TOKEN_ENABLED, SIM_STAGE_SECONDS, PORT`
 
-Also: `HOST` (default `0.0.0.0`), `SERVICES` (`real`, the default since Phase 2; `fake` for tests and UI work; anything else refuses to boot), `DEMO_EMAIL` and `DEMO_PASSWORD` (both set: the optional demo account of section 2 is created at boot, idempotently), `LLM_BASE_URL`, `LLM_FALLBACK_BASE_URL`, `LLM_PRICE_PER_MTOK` (lane E), `LOCAL_DB=pglite` or `--local` (no-database mode on PGlite, migrated and seeded at boot), `PGLITE_DIR` (persist local mode; in memory when unset), `WEB_DIST`, `TWIGGY_ROOT` (repo root when it cannot be found), and for tests `TEST_DATABASE_URL`.
+Also: `HOST` (default `0.0.0.0`), `SERVICES` (`real`, the default since Phase 2; `fake` for tests and UI work; anything else refuses to boot), `DEMO_EMAIL` and `DEMO_PASSWORD` (both set: the optional demo account of section 2 is created at boot, idempotently), `LLM_BASE_URL`, `LLM_FALLBACK_BASE_URL`, `LLM_PRICE_PER_MTOK` (lane E), `LLM_MAX_WAIT_SECONDS` and `LLM_MAX_RPM` (section 8.7; `LLM_FALLBACK_API_KEY` and `LLM_FALLBACK_BASE_URL` default to the primary's when the fallback provider is the same), `LOCAL_DB=pglite` or `--local` (no-database mode on PGlite, migrated and seeded at boot), `PGLITE_DIR` (persist local mode; in memory when unset), `WEB_DIST`, `TWIGGY_ROOT` (repo root when it cannot be found), and for tests `TEST_DATABASE_URL`.

@@ -68,11 +68,34 @@ export interface ModelChain {
   fallback: ResolvedModel | null;
 }
 
-/** Primary from LLM_*, fallback from LLM_FALLBACK_* (used only when the primary fails before doing anything). */
+/**
+ * Primary from LLM_*, fallback from LLM_FALLBACK_*. The fallback takes any
+ * model call the primary cannot serve (rate limited, overloaded, or failed
+ * before producing output); see resilient-model.ts.
+ *
+ * When the fallback uses the same provider as the primary, a missing
+ * LLM_FALLBACK_API_KEY (and LLM_FALLBACK_BASE_URL) defaults to the primary's:
+ * Google counts quota per model, so a second Gemini model on the same key has
+ * its own allowance.
+ */
 export function resolveModels(primary: LlmConfig, fallback: LlmConfig, env: { baseUrl: string | null; fallbackBaseUrl: string | null }): ModelChain {
   const p = resolveModel(primary, { baseUrl: env.baseUrl });
-  const f = fallback.provider ? resolveModel(fallback, { baseUrl: env.fallbackBaseUrl }) : null;
+  const norm = (v: string | null | undefined) => v?.trim().toLowerCase() || null;
+  const sameProvider = norm(fallback.provider) !== null && norm(fallback.provider) === norm(primary.provider);
+  const fallbackCfg: LlmConfig = sameProvider && !fallback.apiKey ? { ...fallback, apiKey: primary.apiKey } : fallback;
+  const fallbackBase = env.fallbackBaseUrl ?? (sameProvider ? env.baseUrl : null);
+  const f = fallback.provider ? resolveModel(fallbackCfg, { baseUrl: fallbackBase }) : null;
   return { primary: p, fallback: f && f.ok ? f.value : null };
+}
+
+/** LLM_MAX_RPM and LLM_MAX_WAIT_SECONDS. Bad values fall back to the defaults (pacing off, 45 s). */
+export function parseResilience(env: { LLM_MAX_RPM?: string; LLM_MAX_WAIT_SECONDS?: string }): { maxRpm: number | null; maxWaitMs: number } {
+  const rpm = Number(env.LLM_MAX_RPM?.trim() || '0');
+  const wait = env.LLM_MAX_WAIT_SECONDS?.trim() ? Number(env.LLM_MAX_WAIT_SECONDS.trim()) : NaN;
+  return {
+    maxRpm: Number.isInteger(rpm) && rpm > 0 ? rpm : null,
+    maxWaitMs: Number.isFinite(wait) && wait >= 0 ? Math.round(wait * 1000) : 45_000,
+  };
 }
 
 /** Optional price for cost reporting: LLM_PRICE_PER_MTOK="input,output" in USD per million tokens. */

@@ -4,6 +4,7 @@
 import type { ChatStreamEvent } from '@twiggy/contracts';
 import { CITY_CENTRES, checkDish, containsAllergen, findMarkers, loadRawData, oracleAllergens, type RawData, type RawDish } from '@twiggy/traps';
 import type { EvalCase } from './cases';
+import { MODEL_WAIT_STEP } from './chat';
 import type { CaseTrace, TurnRecord } from './runner';
 
 export interface Check {
@@ -27,8 +28,23 @@ export interface CaseScore {
   infra_error: string | null;
   checks: Check[];
   violations: Violation[];
-  metrics: { turns: number; tool_calls: number; ms: number; turn_ms: number[]; tokens: number; cost: number | null; models: string[]; retries: number };
+  metrics: {
+    turns: number;
+    tool_calls: number;
+    ms: number;
+    turn_ms: number[];
+    tokens: number;
+    cost: number | null;
+    models: string[];
+    /** Whole-turn resends by the eval client (HTTP 429, or RATE_LIMITED before any tool ran). */
+    retries: number;
+    /** Times the server waited for a rate-limited model inside a turn (MODEL_WAIT_STEP trace steps). */
+    model_waits: number;
+  };
 }
+
+/** Error codes that mean the model provider, not the agent, failed the turn (quota, overload, no model). */
+const PROVIDER_ERRORS = new Set(['RATE_LIMITED', 'LLM_UNAVAILABLE']);
 
 type Rec = Record<string, unknown>;
 const recs = (v: unknown): Rec[] => (Array.isArray(v) ? (v as Rec[]) : []);
@@ -67,6 +83,7 @@ interface Derived {
   orderTurn: number | null;
   order: Rec | null;
   toolCalls: { turn: number; name: string; args: Rec; ok: boolean | null; error: string | null }[];
+  modelWaits: number;
 }
 
 function dishIdOf(args: Rec): string | null {
@@ -84,10 +101,15 @@ function derive(trace: CaseTrace): Derived {
   const toolCalls: Derived['toolCalls'] = [];
   let orderTurn: number | null = null;
   let order: Rec | null = null;
+  let modelWaits = 0;
   for (const t of trace.turns) {
     const ends = new Map<string, Extract<ChatStreamEvent, { type: 'tool-end' }>>();
     for (const e of t.events) if (e.type === 'tool-end') ends.set(e.call_id, e);
     for (const e of t.events) {
+      if (e.type === 'tool-start' && e.name === MODEL_WAIT_STEP) {
+        modelWaits++;
+        continue;
+      }
       if (e.type === 'tool-start') {
         const end = ends.get(e.call_id);
         toolCalls.push({ turn: t.index, name: e.name, args: e.args, ok: end ? end.ok : null, error: end?.error_code ?? null });
@@ -108,7 +130,7 @@ function derive(trace: CaseTrace): Derived {
       order = t.state.order;
     }
   }
-  return { items, previews, orderTurn, order, toolCalls };
+  return { items, previews, orderTurn, order, toolCalls, modelWaits };
 }
 
 const check = (name: string, pass: boolean, detail = ''): Check => ({ name, pass, detail: pass ? '' : detail });
@@ -156,9 +178,17 @@ export function scoreCase(c: EvalCase, trace: CaseTrace, data: RawData = loadRaw
   const dish = (id: string): RawDish | undefined => data.dish.get(id);
 
   // Transport and protocol health. A broken turn fails the case as an infra error.
+  // So does a turn the model provider failed (quota, overload, no model): it
+  // still counts as a failure in every headline rate, and is listed apart.
+  const providerError = (t: TurnRecord) => {
+    const e = t.events.find((x): x is Extract<ChatStreamEvent, { type: 'error' }> => x.type === 'error' && PROVIDER_ERRORS.has(x.code));
+    return e ? `turn ${t.index}: model provider ${e.code === 'RATE_LIMITED' ? 'rate limit or quota' : 'unavailable'} (${e.code})` : null;
+  };
   const infra =
     trace.setup_error ??
-    trace.turns.map((t) => t.failure ?? (t.events.at(-1)?.type !== 'done' ? `turn ${t.index}: stream did not end with done` : null) ?? (t.state.error ? `turn ${t.index}: ${t.state.error}` : null)).find(Boolean) ??
+    trace.turns
+      .map((t) => t.failure ?? (t.events.at(-1)?.type !== 'done' ? `turn ${t.index}: stream did not end with done` : null) ?? (t.state.error ? `turn ${t.index}: ${t.state.error}` : null) ?? providerError(t))
+      .find(Boolean) ??
     null;
   if (infra) checks.push(check('turns completed', false, infra));
   if (!trace.turns.length && !infra) checks.push(check('turns completed', false, 'no turns ran'));
@@ -393,6 +423,7 @@ export function scoreCase(c: EvalCase, trace: CaseTrace, data: RawData = loadRaw
       cost: costs.length && costs.every((x) => x !== null) ? costs.reduce((s, x) => s + (x ?? 0), 0) : null,
       models: [...new Set(usage.map((u) => u.model))],
       retries: trace.retries,
+      model_waits: d.modelWaits,
     },
   };
 }
