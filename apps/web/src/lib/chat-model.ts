@@ -43,6 +43,8 @@ export interface AssistantMessage {
   usage: { tokens: number; ms: number; model: string; cost: number | null } | null;
   /** The user message this reply answers, for retry. */
   replyTo: string | null;
+  /** False for replies to a button press (confirm), which must never be re-sent automatically. */
+  canRetry: boolean;
 }
 
 export type Message = UserMessage | AssistantMessage;
@@ -95,6 +97,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         error: null,
         usage: null,
         replyTo: action.id,
+        canRetry: action.via !== 'button',
       };
       return {
         ...state,

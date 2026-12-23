@@ -310,6 +310,14 @@ export class MockGenie {
       return w.say('Cancelled. Nothing will be delivered.');
     }
 
+    if (/\b(preview|checkout|review)\b/.test(t)) {
+      if (!cart.items.length) {
+        conv.askedLastTurn = true;
+        return w.say('Your cart is empty, so there is nothing to preview yet. What would you like?');
+      }
+      return this.previewAndAsk(w, userId, conv);
+    }
+
     const intent = parseIntent(text);
     if (isVague(intent) && intent.people === undefined) {
       if (!wasAsked) {
