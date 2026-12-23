@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Allergen, Dish, Profile, Restaurant } from '@twiggy/contracts';
 import { loadDataset } from '@twiggy/db';
+import { catalogDataFromDataset } from '../catalog/data';
 import {
   assertDishAllowed,
   blockedReasons,
@@ -89,9 +90,9 @@ describe('lookupAllergenTerm and findAllergenMentions (shared with the chat pars
 });
 
 describe('stored custom allergens are normalised at check time (no migration)', () => {
-  const ds = loadDataset();
-  const dish = (id: string): Dish => ds.dishes.find((d) => d.id === id)! as Dish;
-  const restaurantOf = (d: Dish): Restaurant => ds.restaurants.find((r) => r.id === d.restaurant_id)! as Restaurant;
+  const ds = catalogDataFromDataset(loadDataset());
+  const dish = (id: string): Dish => ds.dishes.find((d) => d.id === id)!;
+  const restaurantOf = (d: Dish): Restaurant => ds.restaurants.find((r) => r.id === d.restaurant_id)!;
   const profile = (custom: string[]): Profile => ({
     user_id: 'usr_1',
     diet: 'nonveg',

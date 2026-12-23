@@ -17,6 +17,7 @@ import {
   type SearchRestaurantsOutput,
   type Warning,
 } from '@twiggy/contracts';
+import { checkAllergenList } from '../guardrails';
 import type { CatalogData } from './data';
 import { computeEta, travelMinutes } from './geo';
 import { buildIndex, runSearch, truncatedWarning, vocabularyFor, type CatalogIndex } from './search';
@@ -46,9 +47,11 @@ export function createCatalogService(deps: CatalogDeps): RealCatalogService {
   const dishesOf = (restaurantId: string): readonly Dish[] => (index.entriesByRestaurant.get(restaurantId) ?? []).map((e) => e.dish);
 
   async function search(userId: string, input: SearchRestaurantsInput): Promise<Result<SearchRestaurantsOutput>> {
+    const extra = checkAllergenList(input.exclude_allergens, 'exclude_allergens');
+    if (!extra.ok) return extra;
     const p = await deps.profile.get(userId);
     if (!p.ok) return p;
-    return ok(runSearch(index, guards, vocab, p.value, input));
+    return ok(runSearch(index, guards, vocab, p.value, { ...input, exclude_allergens: extra.value }));
   }
 
   async function getMenu(userId: string, input: GetMenuInput): Promise<Result<GetMenuOutput>> {

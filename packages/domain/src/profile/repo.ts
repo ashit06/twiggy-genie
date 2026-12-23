@@ -16,7 +16,7 @@ import {
   type Warning,
 } from '@twiggy/contracts';
 import { profiles, type DbExecutor } from '@twiggy/db';
-import { normaliseAllergens, normaliseCity, normaliseDiet } from '../guardrails';
+import { checkAllergenList, normaliseAllergens, normaliseCity, normaliseDiet } from '../guardrails';
 
 // Profile rows and the shared input normaliser used by sign-up, eval tokens
 // and profile updates (LLD 2, 4, 4.1). Every query filters by user id.
@@ -132,11 +132,11 @@ export function resolveNewProfile(input: {
   }
   const budget = input.budget ?? null;
   if (budget !== null && !isValidBudget(budget)) return budgetError();
-  if (input.allergens != null && !Array.isArray(input.allergens)) {
-    return err('VALIDATION_ERROR', 'allergens must be a list of strings.', { details: { field: 'allergens' } });
-  }
-  const strings = (input.allergens ?? []).filter((a): a is string => typeof a === 'string');
-  const norm = normaliseAllergens(strings);
+  // Capped and de-duplicated (attack finding 4): an unauthenticated eval token
+  // must not be able to store thousands of terms checked on every dish.
+  const list = checkAllergenList(input.allergens, 'allergens');
+  if (!list.ok) return list;
+  const norm = normaliseAllergens(list.value);
   const addressText = typeof input.addressText === 'string' ? input.addressText.trim() : '';
   if (addressText.length > MAX_ADDRESS_LENGTH) {
     return err('VALIDATION_ERROR', `address_text is longer than ${MAX_ADDRESS_LENGTH} characters.`, { details: { field: 'address_text' } });

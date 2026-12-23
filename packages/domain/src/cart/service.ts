@@ -26,6 +26,7 @@ import {
 } from '@twiggy/contracts';
 import { cartItems, carts, type Database, type DbExecutor, type Transaction } from '@twiggy/db';
 import { cartEta } from '../catalog/geo';
+import { checkAllergenList } from '../guardrails';
 
 // CartService (LLD 2, 5). One cart per user, one restaurant per cart.
 //
@@ -327,11 +328,13 @@ export function createCartService(deps: CartDeps): RealCartService {
       return ok({ cart: v, warnings: cityWarnings(v, p.value) });
     },
 
-    add(userId: string, input: AddToCartInput) {
+    async add(userId: string, input: AddToCartInput) {
+      const extra = checkAllergenList(input.exclude_allergens, 'exclude_allergens');
+      if (!extra.ok) return extra;
       return mutate(userId, input.dish_id, input.quantity, {
         mode: 'add',
         replaceCart: input.replace_cart ?? false,
-        extra: input.exclude_allergens ?? [],
+        extra: extra.value,
       });
     },
 

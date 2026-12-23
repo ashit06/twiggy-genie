@@ -11,7 +11,7 @@ import {
   type Result,
 } from '@twiggy/contracts';
 import { profiles, type Database } from '@twiggy/db';
-import { normaliseAllergens, normaliseCity, normaliseDiet } from '../guardrails';
+import { checkAllergenList, normaliseAllergens, normaliseCity, normaliseDiet } from '../guardrails';
 import { addressControlError, budgetError, cityCentreText, hasControlChars, isValidBudget, loadProfile, MAX_ADDRESS_LENGTH } from './repo';
 
 // ProfileService on Postgres (LLD 2, 4). The user id always comes from an
@@ -45,6 +45,8 @@ export function createProfileService(deps: { db: Database; clock: Clock }): Prof
     if (input.allergens !== undefined && !Array.isArray(input.allergens)) {
       return err('VALIDATION_ERROR', 'allergens must be a list of strings.', { details: { field: 'allergens' } });
     }
+    const allergenList = input.allergens !== undefined ? checkAllergenList(input.allergens, 'allergens') : null;
+    if (allergenList && !allergenList.ok) return allergenList;
     const addressText = input.address_text?.trim();
     if (addressText !== undefined && addressText.length > MAX_ADDRESS_LENGTH) {
       return err('VALIDATION_ERROR', `address_text is longer than ${MAX_ADDRESS_LENGTH} characters.`, { details: { field: 'address_text' } });
@@ -62,7 +64,7 @@ export function createProfileService(deps: { db: Database; clock: Clock }): Prof
       const next: Profile = structuredClone(current);
       if (diet) next.diet = diet;
       if (input.allergens !== undefined) {
-        const n = normaliseAllergens(input.allergens.filter((a): a is string => typeof a === 'string'));
+        const n = normaliseAllergens(allergenList?.ok ? allergenList.value : []);
         next.allergens = n.allergens;
         next.custom_allergens = n.custom;
       }
