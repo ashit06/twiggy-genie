@@ -204,6 +204,62 @@ describe('everything exhausted', () => {
   });
 });
 
+describe('a model that hangs or breaks off', () => {
+  const overloaded = Object.assign(new Error('overloaded'), { statusCode: 503 });
+  const two = (primary: ReturnType<typeof scriptedModel>, backup: ReturnType<typeof scriptedModel>) => ({
+    models: { primary: { ok: true as const, value: resolved(primary.model, 'p') }, fallback: resolved(backup.model, 'b') },
+  });
+
+  it('a call that goes silent is given up after 15 s and the fallback finishes the turn', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const container = makeContainer();
+    const primary = scriptedModel([{ tool: 'search_restaurants', args: { query: 'dosa' } }, { hang: true }]);
+    const backup = scriptedModel([addFirstMatch, { tool: 'preview_order' }, { text: 'Here is your preview.' }]);
+    const { app } = chatApp(container, two(primary, backup));
+    const u = await signup(container, { diet: 'veg' });
+    const t0 = Date.now();
+    const r = await withTime(() => chat(app, u.cookie, 'masala dosa please'));
+    expect(Date.now() - t0).toBeLessThan(30_000);
+    expect(eventsOf(r, 'error')).toEqual([]);
+    expect(eventsOf(r, 'preview')).toHaveLength(1);
+    expect(toolStarts(r, 'search_restaurants')).toHaveLength(1);
+  });
+
+  it('a reply that breaks off mid-sentence resumes once with the tool results it had', async () => {
+    const container = makeContainer();
+    const primary = scriptedModel([{ tool: 'search_restaurants', args: { query: 'dosa' } }, { text: 'How about a', breakOff: overloaded }]);
+    const backup = scriptedModel([addFirstMatch, { tool: 'preview_order' }, { text: 'Here is your preview.' }]);
+    const { app } = chatApp(container, two(primary, backup));
+    const u = await signup(container, { diet: 'veg' });
+    const r = await chat(app, u.cookie, 'masala dosa please');
+    expect(eventsOf(r, 'error')).toEqual([]);
+    expect(eventsOf(r, 'tool-start').map((e) => e.name)).toEqual(['search_restaurants', 'add_to_cart', 'preview_order']);
+    expect(eventsOf(r, 'preview')).toHaveLength(1);
+  });
+
+  it('breaking off twice ends with the honest error', async () => {
+    const container = makeContainer();
+    const broken = { text: 'Hmm', breakOff: overloaded };
+    const { app } = chatApp(container, two(scriptedModel([broken, broken]), scriptedModel([broken, broken])));
+    const u = await signup(container, { diet: 'veg' });
+    const r = await chat(app, u.cookie, 'masala dosa please');
+    expect(eventsOf(r, 'error')).toHaveLength(1);
+    expect(eventsOf(r, 'preview')).toHaveLength(0);
+  });
+
+  it('losing only the closing sentence is no error: the ready preview is shown and "yes" places it', async () => {
+    const container = makeContainer();
+    const primary = scriptedModel([{ tool: 'search_restaurants', args: { query: 'dosa' } }, addFirstMatch, { tool: 'preview_order' }, { text: 'How about', breakOff: overloaded }]);
+    const { app } = chatApp(container, two(primary, scriptedModel([])));
+    const u = await signup(container, { diet: 'veg' });
+    const r = await chat(app, u.cookie, 'masala dosa please');
+    expect(eventsOf(r, 'error')).toEqual([]);
+    expect(eventsOf(r, 'preview')).toHaveLength(1);
+    expect(r.text).toMatch(/ready to check/);
+    expect(eventsOf(await chat(app, u.cookie, 'yes', r.conversationId), 'order-status')).toHaveLength(1);
+  });
+});
+
 describe('configuration', () => {
   it('LLM_FALLBACK_API_KEY defaults to LLM_API_KEY for the same provider only', () => {
     const same = resolveModels({ provider: 'google', model: 'gemini-3.5-flash-lite', apiKey: 'k1' }, { provider: 'google', model: 'gemini-3.5-flash', apiKey: null }, { baseUrl: null, fallbackBaseUrl: null });

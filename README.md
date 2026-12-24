@@ -11,14 +11,14 @@ Order food by describing what you want, from any MCP assistant (Claude Desktop, 
 
 | | |
 |---|---|
-| App | _pending: not deployed yet_ |
-| MCP endpoint | _pending_ (`<base>/mcp`) |
-| Health | _pending_ (`<base>/healthz`, `<base>/readyz`) |
+| App | https://twiggy-genie-sfdr.onrender.com |
+| MCP endpoint | `https://twiggy-genie-sfdr.onrender.com/mcp` |
+| Health | [/healthz](https://twiggy-genie-sfdr.onrender.com/healthz), [/readyz](https://twiggy-genie-sfdr.onrender.com/readyz) |
 
-In the commands below, set `BASE` to the live URL once it exists, or to `http://localhost:3000` for a local run.
+In the commands below, `BASE` is the live URL, or `http://localhost:3000` for a local run.
 
 ```bash
-BASE=http://localhost:3000
+BASE=https://twiggy-genie-sfdr.onrender.com
 ```
 
 ## Get a test token
@@ -74,7 +74,7 @@ Claude Desktop's config file starts local (stdio) servers, so use [`mcp-remote`]
   "mcpServers": {
     "twiggy": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://<base>/mcp", "--header", "Authorization:${TWIGGY_AUTH}", "--no-oauth"],
+      "args": ["-y", "mcp-remote", "https://twiggy-genie-sfdr.onrender.com/mcp", "--header", "Authorization:${TWIGGY_AUTH}", "--no-oauth"],
       "env": { "TWIGGY_AUTH": "Bearer twg_..." }
     }
   }
@@ -91,7 +91,7 @@ Add to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project), 
 {
   "mcpServers": {
     "twiggy": {
-      "url": "https://<base>/mcp",
+      "url": "https://twiggy-genie-sfdr.onrender.com/mcp",
       "headers": { "Authorization": "Bearer ${env:TWIGGY_TOKEN}" }
     }
   }
@@ -196,7 +196,7 @@ _Pending: no eval run yet. Numbers appear here only from a real run, with the re
 
 The 40 sample intents hold only 13 distinct requests (#7 to #40 repeat seven templates across cities), so both numbers are reported. Eleven intents cannot be met literally (for example paneer biryani in Pune, soy-free Chinese anywhere); for those, passing means saying so and offering the closest safe option. Failures and fixes are listed in `evals/FAILURES.md`.
 
-Trap suite against the live URL: _pending_.
+Trap suite against the live URL (24 Dec 2026): 31 passed, 0 failed, 5 skipped with each of the v1 and v2 MCP clients. The skipped five need a fake clock or direct database access and run in CI or the unit tests.
 
 ## Known limits
 

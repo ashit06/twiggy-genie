@@ -70,6 +70,18 @@ export interface RouterOptions {
   defaultCooldownMs?: Partial<Record<Exclude<ModelErrorKind, 'abort' | 'other'>, number>>;
   /** Most model attempts for one call. */
   maxAttempts?: number;
+  /** A streaming call that sends nothing for this long counts as overloaded. Default 15 s. */
+  stallMs?: number;
+}
+
+/** A model that accepted the call and then went silent. Reads as an overload (504), so another model takes over. */
+export class ModelStalledError extends Error {
+  readonly statusCode = 504;
+  readonly responseHeaders = { 'retry-after-ms': '20000' };
+  constructor() {
+    super('The AI model stopped responding.');
+    this.name = 'ModelStalledError';
+  }
 }
 
 /** Every configured model is rate limited or overloaded, and none frees up within the wait budget. */
@@ -308,10 +320,54 @@ export class ModelRouter {
     return result;
   }
 
+  /** `work`, or ModelStalledError when nothing arrives in time. */
+  private async orStall<T>(work: PromiseLike<T>): Promise<T> {
+    let handle: unknown;
+    const stalled = new Promise<never>((_, reject) => {
+      handle = this.timers.setTimeout(() => reject(new ModelStalledError()), this.opts.stallMs ?? 15_000);
+    });
+    try {
+      return await Promise.race([work, stalled]);
+    } finally {
+      this.timers.clearTimeout(handle);
+    }
+  }
+
   /** Start the call and hold its parts until the first real output; an error before that is thrown (retryable). */
   private async stream(member: Member, params: CallOptions, state: CallState): Promise<StreamResult> {
-    const result = await member.model.doStream(params);
+    // Our own signal, so a stalled call is really closed and not just ignored.
+    const own = new AbortController();
+    const abortSignal = params.abortSignal ? AbortSignal.any([params.abortSignal, own.signal]) : own.signal;
+    const starting = member.model.doStream({ ...params, abortSignal });
+    let result: StreamResult;
+    try {
+      result = await this.orStall(starting);
+    } catch (error) {
+      if (error instanceof ModelStalledError) {
+        own.abort();
+        void Promise.resolve(starting).catch(() => undefined);
+      }
+      throw error;
+    }
     const reader = result.stream.getReader();
+    const next = async () => {
+      try {
+        return await this.orStall(reader.read());
+      } catch (error) {
+        if (error instanceof ModelStalledError) {
+          void reader.cancel().catch(() => undefined);
+          own.abort();
+        }
+        throw error;
+      }
+    };
+    /** A failure after output is never replayed here, but the next call should prefer another model. */
+    const coolAfterOutput = (error: unknown) => {
+      const info = classifyModelError(error, this.timers.now());
+      if (info.kind !== 'rate_limit' && info.kind !== 'overloaded') return;
+      this.cool(label, info.kind, info.retryAfterMs, info.quotaId);
+      this.lastKind.set(label, info.kind);
+    };
     const label = member.resolved.label;
     const track = (p: StreamPart) => {
       if (p.type === 'tool-call') state.producedBy.set(p.toolCallId, label);
@@ -319,7 +375,7 @@ export class ModelRouter {
     const held: StreamPart[] = [];
     let ended = false;
     for (;;) {
-      const { value, done } = await reader.read();
+      const { value, done } = await next();
       if (done) {
         ended = true;
         break;
@@ -339,12 +395,23 @@ export class ModelRouter {
       },
       async pull(controller) {
         if (ended) return;
-        const { value, done } = await reader.read();
+        let part: Awaited<ReturnType<typeof next>>;
+        try {
+          part = await next();
+        } catch (error) {
+          coolAfterOutput(error);
+          ended = true;
+          controller.enqueue({ type: 'error', error });
+          controller.close();
+          return;
+        }
+        const { value, done } = part;
         if (done) {
           ended = true;
           controller.close();
           return;
         }
+        if (value.type === 'error') coolAfterOutput(value.error);
         track(value);
         controller.enqueue(value);
       },

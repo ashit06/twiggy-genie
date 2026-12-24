@@ -1185,18 +1185,30 @@ export class Genie {
     let lastFinish: string | undefined;
     let steps = 0;
     let finalStepText = '';
-    let failure: unknown = null;
+    let failure: unknown;
     let conversation: ModelMessage[] = messages;
-    for (let pass = 0; pass < 2; pass++) {
+    // One router model for the whole turn, so its wait budget covers every pass.
+    const model = router.model({ onServed: (m) => turn.served(m), onWait: (n) => turn.waitStarted(n) });
+    let nudged = false;
+    let recovered = false;
+    /** Exactly what the current step was sent, tool results included. */
+    let stepInput: ModelMessage[] = messages;
+    let stepCalledTool = false;
+    const previewReady = () => latestPreview !== null && !previewStale;
+    for (;;) {
+      failure = null;
       const result = streamText({
-        model: router.model({ onServed: (m) => turn.served(m), onWait: (n) => turn.waitStarted(n) }),
+        model,
         instructions: buildInstructions(turnContext(null)),
         messages: conversation,
         tools,
         maxRetries: 0,
         ...(turn.signal ? { abortSignal: turn.signal } : {}),
         stopWhen: isStepCount(MAX_AGENT_STEPS - steps),
-        prepareStep: () => (locked ? { activeTools: [], toolChoice: 'none' as const } : undefined),
+        prepareStep: ({ messages: input }) => {
+          stepInput = input;
+          return locked ? { activeTools: [], toolChoice: 'none' as const } : undefined;
+        },
         // Without onError the SDK prints the whole error object, request body
         // (the prompt) included. Only safe fields are logged.
         onError: ({ error }) => this.deps.log?.('model stream error', safeModelErrorFields(error, turn.usedModel?.label ?? null)),
@@ -1210,6 +1222,10 @@ export class Genie {
               break;
             case 'start-step':
               finalStepText = '';
+              stepCalledTool = false;
+              break;
+            case 'tool-call':
+              stepCalledTool = true;
               break;
             case 'finish-step':
               steps++;
@@ -1227,9 +1243,20 @@ export class Genie {
       } catch (error) {
         failure = error;
       }
-      if (failure || turn.aborted || pass > 0 || steps >= MAX_AGENT_STEPS) break;
-      const hasPreview = latestPreview !== null && !previewStale;
-      if (!stoppedShort({ kind: intent.kind, text: ctx.text, foundFood, hasPreview, reply: turn.reply })) break;
+      if (turn.aborted || steps >= MAX_AGENT_STEPS) break;
+      if (failure) {
+        // The model broke off in the middle of a sentence. Resume once from
+        // that step's own input: every finished tool result is in it, and a
+        // step that called a tool is never repeated, so no tool runs twice.
+        if (recovered || previewReady() || stepCalledTool || !finalStepText || isModelBusy(failure)) break;
+        recovered = true;
+        this.deps.log?.('model broke off mid-reply; resuming once', { steps });
+        conversation = stepInput;
+        turn.delta('\n\n');
+        continue;
+      }
+      if (nudged || !stoppedShort({ kind: intent.kind, text: ctx.text, foundFood, hasPreview: previewReady(), reply: turn.reply })) break;
+      nudged = true;
       // One more pass, same turn and step budget. It only asks the model to
       // finish: every tool still goes through policyCall, and the user confirms.
       this.deps.log?.('model stopped before a preview; continuing once', { steps });
@@ -1246,6 +1273,14 @@ export class Genie {
       // confirmable: no pending is set, so a later "yes" cannot place it.
       this.deps.log?.('turn aborted by the client', { steps });
       return;
+    }
+
+    if (failure && previewReady()) {
+      // Only the closing sentence was lost: the preview is checked, stored
+      // and about to be shown, so this is not an error for the user.
+      this.deps.log?.('model failed after the preview was ready', safeModelErrorFields(failure, null));
+      failure = null;
+      turn.say(t(state.language, 'Your order is ready to check in the preview. Reply "yes" or tap Confirm to place it.', 'Aapka order preview mein taiyaar hai. Order ke liye "haan" likhiye ya Confirm dabaiye.'));
     }
 
     if (failure) {

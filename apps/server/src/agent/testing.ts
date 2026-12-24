@@ -18,7 +18,10 @@ import type { ResolvedModel } from './providers';
 
 export type ScriptStep =
   | { tool: string; args?: Record<string, unknown> }
-  | { text: string }
+  /** `breakOff`: the stream fails with this error after the text. */
+  | { text: string; breakOff?: unknown }
+  /** The call is accepted and then nothing ever arrives. */
+  | { hang: true }
   | { error: string }
   /** The call fails before any output, as an HTTP error does (e.g. quota429()). */
   | { fail: unknown };
@@ -61,6 +64,9 @@ export function scriptedModel(script: (ScriptStep | ScriptFn)[], opts: { extract
         const s = next ?? opts.fallbackStep ?? { text: 'Done.' };
         step = typeof s === 'function' ? s({ steps: view.steps, last: view.steps[view.steps.length - 1] ?? null, ctx: parseTurnContext(view.system), options: options as V4CallOptions }) : s;
       }
+      if ('hang' in step) {
+        return { stream: new ReadableStream<V4StreamPart>({ start: (c) => c.enqueue({ type: 'stream-start', warnings: [] }) }) };
+      }
       if ('fail' in step) throw step.fail;
       const parts: V4StreamPart[] = [{ type: 'stream-start', warnings: [] }];
       if ('error' in step) {
@@ -70,7 +76,8 @@ export function scriptedModel(script: (ScriptStep | ScriptFn)[], opts: { extract
         parts.push({ type: 'finish', usage, finishReason: { unified: 'tool-calls', raw: 'tool_calls' } });
       } else {
         parts.push({ type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: step.text }, { type: 'text-end', id: 't' });
-        parts.push({ type: 'finish', usage, finishReason: { unified: 'stop', raw: 'stop' } });
+        if (step.breakOff) parts.push({ type: 'error', error: step.breakOff });
+        else parts.push({ type: 'finish', usage, finishReason: { unified: 'stop', raw: 'stop' } });
       }
       return {
         stream: new ReadableStream<V4StreamPart>({
