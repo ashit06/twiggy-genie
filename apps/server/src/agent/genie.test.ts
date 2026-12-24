@@ -24,6 +24,11 @@ function setup(script: Parameters<typeof scriptedModel>[0], opts: Parameters<typ
   return { container, app, genie, scripted };
 }
 
+async function dishOf(container: Container, userId: string) {
+  const dishes = await menuWith(container, userId, 'Bengaluru', (all) => all.some((d) => d.orderable && d.price < 500));
+  return { dish: dishes.dishes.find((d) => d.orderable && d.price < 500)! };
+}
+
 const ordersOf = async (container: Container, userId: string) => unwrap(await container.orders.list(userId));
 
 describe('stream shape and auth', () => {
@@ -368,6 +373,28 @@ describe('safety in chat', () => {
 });
 
 describe('ask or act through the route', () => {
+  it('a question asked after removing a dish is remembered: "you pick" is an answer, not a new vague order', async () => {
+    const container = makeContainer();
+    const u = await signup(container, { diet: 'veg' });
+    const { dish } = await dishOf(container, u.userId);
+    const m = scriptedModel([
+      { tool: 'add_to_cart', args: { dish_id: dish.id } },
+      { tool: 'preview_order' },
+      { text: 'Here is your preview.' },
+      { tool: 'update_cart', args: { dish_id: dish.id, quantity: 0 } },
+      { text: 'Removed it. There is a milder one. Shall I add it?' },
+      { tool: 'search_restaurants', args: { max_spice: 2 } },
+      { text: 'Going with the milder one.' },
+    ]);
+    const { app } = chatApp(container, { models: { primary: { ok: true, value: resolved(m.model) }, fallback: null } });
+    const t1 = await chat(app, u.cookie, `I want ${dish.name}`);
+    const t2 = await chat(app, u.cookie, "don't send this one, show me something less spicy", t1.conversationId);
+    expect(t2.text).toContain('Shall I add it?');
+    const t3 = await chat(app, u.cookie, 'You pick the best option that fits, please go ahead.', t1.conversationId);
+    expect(t3.text).not.toMatch(/What are you in the mood for/);
+    expect(eventsOf(t3, 'tool-start').map((e) => e.name)).toContain('search_restaurants');
+  });
+
   it('a vague request asks once (no model, no tools), then acts on the next turn and says so', async () => {
     const { container, app, scripted } = setup([{ text: 'Here are popular lunch picks.' }]);
     const u = await signup(container, { diet: 'veg' });

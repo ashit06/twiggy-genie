@@ -1368,6 +1368,10 @@ export class Genie {
         // answer acts on a stated assumption rather than asking again.
         state.lastAskedTurn = ctx.turnNo;
       }
+    } else if (!final && /[?？]/.test(turn.reply)) {
+      // The same after a cart change with no preview: "Removed it. Shall I
+      // add the mild one?" and then "you pick, go ahead" is an answer.
+      state.lastAskedTurn = ctx.turnNo;
     }
   }
 }
