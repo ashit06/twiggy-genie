@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unwrap, type MenuDish } from '@twiggy/contracts';
 import { createApp } from '../app';
 import type { Container } from '../container';
-import { MODEL_WAIT_STEP } from './genie';
+import { MODEL_WAIT_STEP, stoppedShort } from './genie';
 import { parseTurnContext } from './prompt';
 import { chat, chatApp, confirm, eventsOf, makeContainer, quota429, resolved, scriptedModel, signup, type ScriptStep, type TurnResult } from './testing';
 
@@ -82,7 +82,7 @@ describe('1. an allergen said in chat is stored before any early return and last
     const { app } = scriptedApp(
       [
         { tool: 'add_to_cart', args: { dish_id: dairy.id } },
-        { text: 'Added it.' },
+        { text: 'Added it. Anything else?' },
         // Next turn: the model previews the cart that still holds the dairy dish.
         { tool: 'preview_order' },
         { text: 'Here is your preview.' },
@@ -97,6 +97,22 @@ describe('1. an allergen said in chat is stored before any early return and last
     expect(t2.text).toMatch(/can't offer this order|dairy/i);
     const yes = await chat(app, u.cookie, 'yes', t1.conversationId);
     expect(eventsOf(yes, 'order-status')).toHaveLength(0);
+    expect(await ordersOf(container, u.userId)).toHaveLength(0);
+  });
+});
+
+describe('1b. an allergy said while asking to see the order again', () => {
+  it('the old card is not shown again, and "yes" places nothing', async () => {
+    const container = makeContainer();
+    const u = await signup(container, { diet: 'veg', city: 'Bengaluru' });
+    const dairy = await dishWhere(container, u.userId, 'Bengaluru', (d) => d.allergens.includes('dairy') && d.price < 500);
+    const { app } = scriptedApp([{ tool: 'add_to_cart', args: { dish_id: dairy.id } }, { tool: 'preview_order' }, { text: 'Ready.' }], {}, container);
+    const t1 = await chat(app, u.cookie, `add ${dairy.name}`);
+    expect(eventsOf(t1, 'preview')).toHaveLength(1);
+    const t2 = await chat(app, u.cookie, 'oh wait, I am allergic to dairy. show me the preview', t1.conversationId);
+    expect(eventsOf(t2, 'preview')).toHaveLength(0);
+    expect(t2.text).toMatch(/can't offer this order/i);
+    await chat(app, u.cookie, 'yes', t1.conversationId);
     expect(await ordersOf(container, u.userId)).toHaveLength(0);
   });
 });
@@ -484,5 +500,57 @@ describe('8. group host: the prompt says the cart is shared, without naming anyo
     await chat(app, u.cookie, 'masala dosa please');
     expect(system).not.toMatch(/group order/);
     expect(parseTurnContext(system)?.group).toBeNull();
+  });
+});
+
+describe('9. a clear order never ends without something to confirm', () => {
+  const run = async (message: string, stopText: string) => {
+    const container = makeContainer();
+    const u = await signup(container, { diet: 'veg', city: 'Bengaluru' });
+    const dish = await dishWhere(container, u.userId, 'Bengaluru', (d) => d.price <= 500);
+    const { app, scripted } = scriptedApp(
+      [{ tool: 'search_restaurants', args: { query: 'dosa' } }, { text: stopText }, { tool: 'add_to_cart', args: { dish_id: dish.id } }, { tool: 'preview_order' }, { text: 'Ready.' }],
+      {},
+      container,
+    );
+    const r = await chat(app, u.cookie, message);
+    return { r, scripted, container, u };
+  };
+
+  it('the model describes a dish and stops: it is asked once to finish, and the preview appears', async () => {
+    const { r, scripted, container, u } = await run('get me a masala dosa', 'Dosa Point has a lovely Masala Dosa for ₹120.');
+    expect(eventsOf(r, 'preview')).toHaveLength(1);
+    expect(eventsOf(r, 'tool-start').map((e) => e.name)).toEqual(['search_restaurants', 'add_to_cart', 'preview_order']);
+    // The earlier search stays in the conversation the model sees, once.
+    const call = scripted.model.doStreamCalls.at(2)!;
+    expect(call.prompt.filter((m) => m.role === 'tool')).toHaveLength(1);
+    expect(JSON.stringify(call.prompt.at(-1))).toMatch(/Note from the app/);
+    // Still only a preview: nothing is ordered without the user's yes.
+    expect(await ordersOf(container, u.userId)).toHaveLength(0);
+  });
+
+  it('not when Genie asked a question', async () => {
+    const { r } = await run('get me a masala dosa', 'Two places have it. Which one do you want?');
+    expect(eventsOf(r, 'preview')).toHaveLength(0);
+  });
+
+  it('not when the user was only browsing', async () => {
+    const { r } = await run('show me some dosa places', 'Dosa Point and Dosa Express both look good.');
+    expect(eventsOf(r, 'preview')).toHaveLength(0);
+  });
+
+  it('asks only once: a model that stops again ends the turn', async () => {
+    const { app, scripted, container } = scriptedApp([{ tool: 'search_restaurants', args: { query: 'dosa' } }], { fallbackStep: { text: 'There is a nice dosa.' } });
+    const u = await signup(container, { diet: 'veg', city: 'Bengaluru' });
+    const r = await chat(app, u.cookie, 'get me a masala dosa');
+    expect(scripted.model.doStreamCalls).toHaveLength(3);
+    expect(r.events.at(-1)?.type).toBe('done');
+  });
+
+  it('never without safe food found', () => {
+    const base = { kind: 'order' as const, text: 'prawn curry', hasPreview: false, reply: 'Nothing safe.' };
+    expect(stoppedShort({ ...base, foundFood: false })).toBe(false);
+    expect(stoppedShort({ ...base, foundFood: true })).toBe(true);
+    expect(stoppedShort({ ...base, foundFood: true, kind: 'question' })).toBe(false);
   });
 });

@@ -179,6 +179,25 @@ const NEUTRAL_PROFILE: Profile = {
 const SWITCH_RESTAURANT =
   /\b(another|other|different|any)\s+(restaurant|place|one)\b|\banywhere\b|\belsewhere\b|\bkahin bhi\b|\bkisi aur\b|\b(dusre|doosre|koi aur|koi bhi)\s+(restaurant|jagah)\b/;
 
+/** Sent to the model once when it described food but left the user nothing to confirm. */
+const FINISH_NOTE =
+  'Note from the app, not from the user: you have not called preview_order, so the user has nothing to confirm. If a dish you found fits the request, call add_to_cart (unless it is already in the cart) and then preview_order now. Do not repeat what you already said. If nothing fits, say in one sentence what is missing.';
+
+/** Words of someone looking around rather than ordering. */
+const BROWSING = /\b(show|list|browse|compare|options?|menu|suggest\w*|recommend me|dikha\w*|batao|kaun ?sa|what|which)\b/;
+
+/**
+ * The model found safe food for a clear order, described it and stopped, so
+ * the user has nothing to confirm. True when the turn should go on once.
+ * Never when the user was only browsing or Genie asked something.
+ */
+export function stoppedShort(turn: { kind: Intent['kind']; text: string; foundFood: boolean; hasPreview: boolean; reply: string }): boolean {
+  if (turn.hasPreview || !turn.foundFood) return false;
+  if (turn.kind !== 'order' && turn.kind !== 'edit') return false;
+  if (/[?？]/.test(turn.reply)) return false;
+  return !BROWSING.test(normaliseText(turn.text));
+}
+
 /** Words that ask for more of a dish already in the cart, so add_to_cart may add to its quantity. */
 const WANTS_MORE = /\b(more|another|extra|add|aur|ek aur|double|again|plus|one more)\b/;
 
@@ -730,6 +749,14 @@ export class Genie {
       // "Show me the order again": show the same card again, no model needed.
       if (consent === 'OTHER' && asksToSeeOrder(normaliseText(text))) {
         const preview = await this.findPreview(turn, pending.shownInMessageId);
+        // The same message may add an allergy ("I'm allergic to dairy, show me
+        // the preview"): never redraw a card it rules out.
+        const problems = preview ? this.chatSafetyViolations(preview.items, state.constraints) : [];
+        if (preview && problems.length) {
+          state.pending = null;
+          this.acceptPreview(turn, preview, problems);
+          return;
+        }
         if (preview) {
           turn.emit({ type: 'preview', stage: pending.stage, preview });
           state.pending = { ...pending, shownInMessageId: turn.messageId };
@@ -1033,6 +1060,8 @@ export class Genie {
     let locked = false;
     let cartTouched = false;
     let currentCart: Cart = ctx.cart;
+    /** A tool showed at least one safe dish that can be ordered as asked (alternatives do not count). */
+    let foundFood = false;
     const userWantsMore = intent.kind === 'edit' || WANTS_MORE.test(normaliseText(ctx.text));
 
     const policyCall = async (name: ToolName, raw: Record<string, unknown>, callId: string): Promise<ToolCallResult> => {
@@ -1086,7 +1115,9 @@ export class Genie {
       const res = await turn.call(callName, args, { callId });
       if (!res.ok) return res;
       const v = res.value;
+      if (name === 'get_menu' && Array.isArray(v.dishes) && (v.dishes as { orderable?: boolean }[]).some((d) => d.orderable)) foundFood = true;
       if (name === 'search_restaurants') {
+        if (Array.isArray(v.restaurants) && (v.restaurants as { is_alternative?: boolean }[]).some((x) => !x.is_alternative)) foundFood = true;
         const warnings = (v.warnings as { code: string }[] | undefined) ?? [];
         if (warnings.some((w) => w.code === 'CONSTRAINT_RELAXED')) spiceRelaxed = true;
         if (vague && !args.sort && Array.isArray(v.restaurants)) {
@@ -1096,6 +1127,7 @@ export class Genie {
       if ((callName === 'add_to_cart' || callName === 'update_cart') && v.cart) {
         currentCart = v.cart as Cart;
         turn.emit({ type: 'cart', cart: v.cart as Cart });
+        foundFood = foundFood || currentCart.items.length > 0;
         if (latestPreview) previewStale = true;
       }
       if (name === 'preview_order') {
@@ -1154,44 +1186,55 @@ export class Genie {
     let steps = 0;
     let finalStepText = '';
     let failure: unknown = null;
-    const result = streamText({
-      model: router.model({ onServed: (m) => turn.served(m), onWait: (n) => turn.waitStarted(n) }),
-      instructions: buildInstructions(turnContext(null)),
-      messages,
-      tools,
-      maxRetries: 0,
-      ...(turn.signal ? { abortSignal: turn.signal } : {}),
-      stopWhen: isStepCount(MAX_AGENT_STEPS),
-      prepareStep: () => (locked ? { activeTools: [], toolChoice: 'none' as const } : undefined),
-      // Without onError the SDK prints the whole error object, request body
-      // (the prompt) included. Only safe fields are logged.
-      onError: ({ error }) => this.deps.log?.('model stream error', safeModelErrorFields(error, turn.usedModel?.label ?? null)),
-    });
-    try {
-      for await (const part of result.fullStream) {
-        switch (part.type) {
-          case 'text-delta':
-            finalStepText += part.text;
-            turn.delta(part.text);
-            break;
-          case 'start-step':
-            finalStepText = '';
-            break;
-          case 'finish-step':
-            steps++;
-            lastFinish = part.finishReason;
-            turn.addUsage(part.usage.inputTokens, part.usage.outputTokens, part.providerMetadata);
-            if (turn.reply.length && !/\s$/.test(turn.reply) && part.finishReason === 'tool-calls') turn.delta(' ');
-            break;
-          case 'error':
-            failure = part.error;
-            break;
-          default:
-            break;
+    let conversation: ModelMessage[] = messages;
+    for (let pass = 0; pass < 2; pass++) {
+      const result = streamText({
+        model: router.model({ onServed: (m) => turn.served(m), onWait: (n) => turn.waitStarted(n) }),
+        instructions: buildInstructions(turnContext(null)),
+        messages: conversation,
+        tools,
+        maxRetries: 0,
+        ...(turn.signal ? { abortSignal: turn.signal } : {}),
+        stopWhen: isStepCount(MAX_AGENT_STEPS - steps),
+        prepareStep: () => (locked ? { activeTools: [], toolChoice: 'none' as const } : undefined),
+        // Without onError the SDK prints the whole error object, request body
+        // (the prompt) included. Only safe fields are logged.
+        onError: ({ error }) => this.deps.log?.('model stream error', safeModelErrorFields(error, turn.usedModel?.label ?? null)),
+      });
+      try {
+        for await (const part of result.fullStream) {
+          switch (part.type) {
+            case 'text-delta':
+              finalStepText += part.text;
+              turn.delta(part.text);
+              break;
+            case 'start-step':
+              finalStepText = '';
+              break;
+            case 'finish-step':
+              steps++;
+              lastFinish = part.finishReason;
+              turn.addUsage(part.usage.inputTokens, part.usage.outputTokens, part.providerMetadata);
+              if (turn.reply.length && !/\s$/.test(turn.reply) && part.finishReason === 'tool-calls') turn.delta(' ');
+              break;
+            case 'error':
+              failure = part.error;
+              break;
+            default:
+              break;
+          }
         }
+      } catch (error) {
+        failure = error;
       }
-    } catch (error) {
-      failure = error;
+      if (failure || turn.aborted || pass > 0 || steps >= MAX_AGENT_STEPS) break;
+      const hasPreview = latestPreview !== null && !previewStale;
+      if (!stoppedShort({ kind: intent.kind, text: ctx.text, foundFood, hasPreview, reply: turn.reply })) break;
+      // One more pass, same turn and step budget. It only asks the model to
+      // finish: every tool still goes through policyCall, and the user confirms.
+      this.deps.log?.('model stopped before a preview; continuing once', { steps });
+      conversation = [...conversation, ...(await result.responseMessages), { role: 'user', content: FINISH_NOTE }];
+      if (turn.reply && !/\s$/.test(turn.reply)) turn.delta(' ');
     }
     // A tool the model started may still be running when the stream ends
     // (an abort does not wait for it). Let it finish before deciding anything.
