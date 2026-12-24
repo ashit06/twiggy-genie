@@ -225,6 +225,32 @@ describe('a model that hangs or breaks off', () => {
     expect(toolStarts(r, 'search_restaurants')).toHaveLength(1);
   });
 
+  it('with every model silent the turn ends honestly within a minute', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const container = makeContainer();
+    const hang = () => scriptedModel([], { fallbackStep: { hang: true } });
+    const { app } = chatApp(container, two(hang(), hang()));
+    const u = await signup(container, { diet: 'veg' });
+    const t0 = Date.now();
+    const r = await withTime(() => chat(app, u.cookie, 'masala dosa please'));
+    expect(Date.now() - t0).toBeLessThan(75_000);
+    expect(eventsOf(r, 'error').map((e) => e.code)).toEqual(['RATE_LIMITED']);
+  });
+
+  it('never waits for a busy model just to add a closing sentence to a ready preview', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const container = makeContainer();
+    const primary = scriptedModel([{ tool: 'search_restaurants', args: { query: 'dosa' } }, addFirstMatch, { tool: 'preview_order' }, { fail: quota429('25s') }]);
+    const { app } = chatApp(container, { models: { primary: { ok: true, value: resolved(primary.model, 'p') }, fallback: null } });
+    const u = await signup(container, { diet: 'veg' });
+    const t0 = Date.now();
+    const r = await withTime(() => chat(app, u.cookie, 'masala dosa please'));
+    expect(Date.now() - t0).toBeLessThan(15_000); // the model asked for 25 s
+    expect(eventsOf(r, 'error')).toEqual([]);
+    expect(eventsOf(r, 'preview')).toHaveLength(1);
+    expect(r.text).toMatch(/ready to check/);
+  });
+
   it('a reply that breaks off mid-sentence resumes once with the tool results it had', async () => {
     const container = makeContainer();
     const primary = scriptedModel([{ tool: 'search_restaurants', args: { query: 'dosa' } }, { text: 'How about a', breakOff: overloaded }]);

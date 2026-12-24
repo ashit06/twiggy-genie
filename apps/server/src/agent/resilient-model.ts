@@ -51,8 +51,12 @@ export interface WaitNotice {
 }
 
 export interface CallHooks {
-  /** Total time this wrapper may spend waiting, over all its calls. Default: the router's maxWaitMs. 0 = never wait. */
-  maxWaitMs?: number;
+  /**
+   * Total time this wrapper may spend waiting, over all its calls; time lost
+   * to silent models counts. Default: the router's maxWaitMs. 0 = never wait.
+   * A function is read before each attempt.
+   */
+  maxWaitMs?: number | (() => number | undefined);
   /** Called when a wait starts; the returned function is called when it ends. */
   onWait?: (notice: WaitNotice) => ((end: { ok: boolean; waitedMs: number }) => void) | void;
   /** Called with the model that answered each successful call. */
@@ -240,7 +244,6 @@ export class ModelRouter {
 
   private async run(op: 'stream' | 'generate', params: CallOptions, hooks: CallHooks, state: CallState): Promise<StreamResult | GenerateResult> {
     const signal = params.abortSignal;
-    const budget = hooks.maxWaitMs ?? this.maxWaitMs;
     const maxAttempts = this.opts.maxAttempts ?? 8;
     const failed = new Set<string>();
     let lastError: unknown = null;
@@ -253,6 +256,7 @@ export class ModelRouter {
         throw lastError ?? new Error('no model available');
       }
       const now = this.timers.now();
+      const budget = (typeof hooks.maxWaitMs === 'function' ? hooks.maxWaitMs() : hooks.maxWaitMs) ?? this.maxWaitMs;
       const remaining = Math.max(0, budget - state.waitedMs);
       // The member free soonest (cooldown, then pacing); ties go to the earlier (primary) one.
       const ranked = candidates
@@ -298,6 +302,7 @@ export class ModelRouter {
         return result;
       } catch (error) {
         if (signal?.aborted) throw signal.reason ?? error;
+        if (error instanceof ModelStalledError) state.waitedMs += this.opts.stallMs ?? 15_000;
         const info = classifyModelError(error, this.timers.now());
         if (info.kind === 'abort') throw error;
         lastError = error;

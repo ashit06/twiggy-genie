@@ -1187,14 +1187,20 @@ export class Genie {
     let finalStepText = '';
     let failure: unknown;
     let conversation: ModelMessage[] = messages;
-    // One router model for the whole turn, so its wait budget covers every pass.
-    const model = router.model({ onServed: (m) => turn.served(m), onWait: (n) => turn.waitStarted(n) });
+    const previewReady = () => latestPreview !== null && !previewStale;
+    // One router model for the whole turn, so its wait budget covers every
+    // pass. With the preview ready only a closing sentence is missing, and
+    // code can write that: never make the user wait for it.
+    const model = router.model({
+      onServed: (m) => turn.served(m),
+      onWait: (n) => turn.waitStarted(n),
+      maxWaitMs: () => (previewReady() ? 0 : undefined),
+    });
     let nudged = false;
     let recovered = false;
     /** Exactly what the current step was sent, tool results included. */
     let stepInput: ModelMessage[] = messages;
     let stepCalledTool = false;
-    const previewReady = () => latestPreview !== null && !previewStale;
     for (;;) {
       failure = null;
       const result = streamText({
