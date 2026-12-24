@@ -304,7 +304,12 @@ describe('safety in chat', () => {
       { text: 'ok' },
     ]);
     const { app } = chatApp(container, { models: { primary: { ok: true, value: resolved(scripted.model) }, fallback: null } });
-    const r = await chat(app, u.cookie, 'jain khana chahiye, peanut bilkul nahi');
+    // Diet and allergen alone name nothing to search by (LLD 8.3 row 3): Genie
+    // asks once, and the exclusions are stored before that question.
+    const ask = await chat(app, u.cookie, 'jain khana chahiye, peanut bilkul nahi');
+    expect(eventsOf(ask, 'tool-start')).toHaveLength(0);
+    expect(ask.text).toMatch(/mann hai|mood/);
+    const r = await chat(app, u.cookie, 'paneer', ask.conversationId);
     const starts = eventsOf(r, 'tool-start');
     expect(starts[0]?.args).toMatchObject({ exclude_allergens: ['peanut'], veg_only: true });
     const add = eventsOf(r, 'tool-end').find((e) => e.name === 'add_to_cart');
@@ -436,7 +441,9 @@ describe('providers at the route', () => {
     const u = await signup(container, { diet: 'veg' });
     const r = await chat(app, u.cookie, 'some dosa please');
     expect(r.text).toContain('Fallback here.');
-    expect(eventsOf(r, 'usage')[0]?.model).toBe('backup');
+    // The primary answered the intent extraction (the scripted model now
+    // implements doGenerate); the tool loop's failed call went to the backup.
+    expect(eventsOf(r, 'usage')[0]?.model).toBe('primary + backup');
     expect(eventsOf(r, 'error')).toHaveLength(0);
   });
 

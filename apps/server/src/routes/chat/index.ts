@@ -1,4 +1,4 @@
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import {
   CHAT_STREAM_CONTENT_TYPE,
   ChatConfirmRequestSchema,
@@ -72,8 +72,21 @@ export function chatRoutes(container: Container, genie: Genie = createGenie(cont
   // still only ever carries a session token (requireAuth); MCP and internal
   // tokens are refused here.
   const chatAuth = requireAuth(container, CHAT_TOKEN_KINDS);
+  // The arrival number is taken the moment the request reaches this route,
+  // before any await (auth and conversation reads hit the database). On a
+  // database that runs one query at a time (PGlite, --local), taking it later
+  // let a second consent sent before the high-value card appeared look as if
+  // it came after it (attack finding 3). Synchronous on purpose.
+  const arrivals = new WeakMap<Request, number>();
+  const stamp: MiddlewareHandler<AppEnv> = (c, next) => {
+    arrivals.set(c.req.raw, genie.takeArrival());
+    return next();
+  };
+  app.use('/chat', stamp);
+  app.use('/chat/*', stamp);
   app.use('/chat', chatAuth);
   app.use('/chat/*', chatAuth);
+  const arrivalOf = (c: Context<AppEnv>) => arrivals.get(c.req.raw) ?? genie.takeArrival();
 
   app.post('/chat', async (c) => {
     const parsed = ChatRequestSchema.safeParse(await readJson(c));
@@ -84,7 +97,10 @@ export function chatRoutes(container: Container, genie: Genie = createGenie(cont
     const conversation = await genie.startConversation(auth.userId, parsed.data.conversation_id);
     if (!conversation) return sendCode(c, 'NOT_FOUND', 'No such conversation.');
     const user = { userId: auth.userId, isEval: auth.isEval };
-    return streamTurn((emit) => genie.chat(user, conversation.id, parsed.data.message, emit), conversation.id);
+    const arrival = arrivalOf(c);
+    // The client's disconnect stops model calls and waits, never a tool in progress (Genie settles them first).
+    const signal = c.req.raw.signal;
+    return streamTurn((emit) => genie.chat(user, conversation.id, parsed.data.message, emit, { arrival, signal }), conversation.id);
   });
 
   app.post('/chat/confirm', async (c) => {
@@ -94,7 +110,9 @@ export function chatRoutes(container: Container, genie: Genie = createGenie(cont
     const conversation = await genie.startConversation(auth.userId, parsed.data.conversation_id);
     if (!conversation) return sendCode(c, 'NOT_FOUND', 'No such conversation.');
     const user = { userId: auth.userId, isEval: auth.isEval };
-    return streamTurn((emit) => genie.confirm(user, conversation.id, parsed.data.confirmation_id, emit), conversation.id);
+    const arrival = arrivalOf(c);
+    // No abort signal: once a confirm starts, placing the order is never interrupted by a disconnect.
+    return streamTurn((emit) => genie.confirm(user, conversation.id, parsed.data.confirmation_id, emit, { arrival }), conversation.id);
   });
 
   return app;

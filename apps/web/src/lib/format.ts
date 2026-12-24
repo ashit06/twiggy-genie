@@ -71,6 +71,7 @@ export const TOOL_LABEL: Record<string, string> = {
   track_order: 'Checked the order',
   cancel_order: 'Cancelled the order',
   get_profile: 'Read your profile',
+  waiting_for_ai: "Waited for Genie's AI",
 };
 
 export const toolLabel = (name: string): string => TOOL_LABEL[name] ?? name.replace(/_/g, ' ');

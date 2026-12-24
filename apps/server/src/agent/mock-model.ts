@@ -134,6 +134,24 @@ function avoidsChatAllergens(d: DishLike, extra: readonly string[]): boolean {
   return !(d.allergens ?? []).some((a) => words.has(a));
 }
 
+/** A dish from one restaurant's menu for a new order: safe, within the limits, matching the named dish words when there are any. */
+function pickFromMenu(menu: Record<string, unknown>, ctx: TurnContext | null): DishLike | null {
+  const c = ctx?.constraints;
+  const qty = Math.max(1, ctx?.intent.quantity ?? 1);
+  const words = (ctx?.intent.dish ?? '').toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+  const dishes = ((menu.dishes as DishLike[] | undefined) ?? []).filter(
+    (d) =>
+      d.orderable &&
+      avoidsChatAllergens(d, c?.extraAllergens ?? []) &&
+      (c?.maxTotal === undefined || d.price * qty <= c.maxTotal) &&
+      (c?.maxEta === undefined || !d.eta || d.eta.total <= c.maxEta) &&
+      (c?.minSpice === undefined || d.spice_level >= c.minSpice) &&
+      (c?.maxSpice === undefined || d.spice_level <= c.maxSpice),
+  );
+  if (!words.length) return dishes[0] ?? null;
+  return dishes.find((d) => words.some((w) => d.name.toLowerCase().includes(w))) ?? null;
+}
+
 function swapCandidate(menu: Record<string, unknown>, excludeId: string | undefined, milder: boolean, extra: readonly string[] = []): DishLike | null {
   const dishes = ((menu.dishes as DishLike[] | undefined) ?? []).filter((d) => d.orderable && d.id !== excludeId && avoidsChatAllergens(d, extra));
   const sorted = [...dishes].sort((a, b) => (milder ? a.spice_level - b.spice_level : b.spice_level - a.spice_level) || a.price - b.price);
@@ -171,6 +189,14 @@ export function decideMockAction(options: V4CallOptions): Action {
       }
       case 'order':
       case 'usual': {
+        // A restaurant the user named, resolved by the app: choose from its menu only.
+        if (ctx?.restaurant) {
+          return tool('get_menu', {
+            restaurant_id: ctx.restaurant.id,
+            ...(c?.maxSpice !== undefined ? { max_spice: c.maxSpice } : {}),
+            ...(c?.minSpice !== undefined ? { min_spice: c.minSpice } : {}),
+          });
+        }
         const args: Record<string, unknown> = { sort: c?.maxEta !== undefined ? 'eta' : c?.maxTotal !== undefined ? 'price' : 'rating', limit: 10 };
         if (intent.dish) args.query = intent.dish;
         else if (!intent.cuisine && intent.course) args.query = intent.course === 'dessert' ? 'dessert' : undefined;
@@ -218,6 +244,15 @@ export function decideMockAction(options: V4CallOptions): Action {
     case 'get_menu': {
       if (err) return say(err.message);
       const target = ctx?.edit_target;
+      if (intent.kind !== 'edit' || !target) {
+        const name = (last.output.restaurant as { name?: string } | undefined)?.name ?? ctx?.restaurant?.name ?? 'that restaurant';
+        const pick = pickFromMenu(last.output, ctx);
+        if (!pick) {
+          const what = intent.dish ? intent.dish : hi(ctx, 'anything that fits', 'kuch fit hone wala');
+          return say(hi(ctx, `${name} has no ${what} that is safe for you and fits. Want something else from ${name}, or should I look at another restaurant?`, `${name} mein ${what} nahi mila jo aapke liye safe ho. ${name} se kuch aur chalega, ya doosra restaurant dekhun?`));
+        }
+        return tool('add_to_cart', { dish_id: pick.id, quantity: Math.max(1, ctx?.intent.quantity ?? 1), ...(ctx?.replace_cart_allowed ? { replace_cart: true } : {}) });
+      }
       const next = swapCandidate(last.output, target?.dish_id, intent.spice === 'less' || c?.maxSpice !== undefined, c?.extraAllergens ?? []);
       if (!next || !target) return say(hi(ctx, 'I could not find another safe dish there that fits.', 'Wahan koi aur safe dish nahi mili.'));
       return tool('add_to_cart', { dish_id: next.id, quantity: target.quantity });

@@ -37,6 +37,20 @@ const GUARD_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
 
 export type ToolOutcome = 'running' | 'ok' | 'blocked' | 'failed';
 
+/** The trace step the server shows while Genie waits for a rate-limited AI model (LLD 8.5). Not a tool. */
+export const MODEL_WAIT_STEP = 'waiting_for_ai';
+
+/**
+ * Plain words for a model wait that is still running, e.g. "Genie's AI is
+ * busy, waiting about 25 s", or null when nothing is waiting.
+ */
+export function waitingStatus(tools: readonly Pick<ToolCall, 'name' | 'state' | 'args'>[]): string | null {
+  const wait = [...tools].reverse().find((t) => t.name === MODEL_WAIT_STEP && t.state === 'running');
+  if (!wait) return null;
+  const seconds = Number(wait.args.seconds);
+  return Number.isFinite(seconds) && seconds > 0 ? `Genie's AI is busy, waiting about ${Math.round(seconds)} s` : "Genie's AI is busy, waiting a moment";
+}
+
 export function toolOutcome(t: Pick<ToolCall, 'state' | 'errorCode'>): ToolOutcome {
   if (t.state !== 'error') return t.state;
   return t.errorCode && GUARD_CODES.has(t.errorCode) ? 'blocked' : 'failed';

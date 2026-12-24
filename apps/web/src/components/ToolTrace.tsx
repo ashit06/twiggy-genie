@@ -1,4 +1,4 @@
-import { toolOutcome, type ToolCall, type ToolOutcome } from '../lib/chat-model';
+import { MODEL_WAIT_STEP, toolOutcome, waitingStatus, type ToolCall, type ToolOutcome } from '../lib/chat-model';
 import { toolLabel } from '../lib/format';
 import { AlertIcon, BlockIcon, CheckIcon } from './Icons';
 
@@ -34,6 +34,8 @@ export function ToolTrace({ tools, streaming }: { tools: ToolCall[]; streaming: 
       <ol className="trace-list">
         {tools.map((t, i) => {
           const outcome = outcomes[i]!;
+          // A wait for the AI model is not a tool: plain words, no code name or raw arguments.
+          const isWait = t.name === MODEL_WAIT_STEP;
           return (
             <li key={t.callId} className={`trace-step ${STEP_CLASS[outcome]}`} data-outcome={outcome}>
               <span className="trace-icon" aria-hidden="true">
@@ -49,10 +51,10 @@ export function ToolTrace({ tools, streaming }: { tools: ToolCall[]; streaming: 
               </span>
               <span className="trace-body">
                 <span className="trace-name">
-                  {toolLabel(t.name)} <code>{t.name}</code>
+                  {isWait ? (outcome === 'running' ? "Waiting for Genie's AI" : toolLabel(t.name)) : toolLabel(t.name)} {isWait ? null : <code>{t.name}</code>}
                 </span>
                 {t.summary ? <span className="trace-summary">{t.summary}</span> : null}
-                {outcome === 'running' ? <span className="trace-summary">Running…</span> : null}
+                {outcome === 'running' ? <span className="trace-summary">{isWait ? waitingStatus([t]) : 'Running…'}</span> : null}
                 {t.restaurants?.length ? (
                   <ul className="trace-restaurants" aria-label="Restaurants in this result">
                     {t.restaurants.map((r) => (
@@ -68,7 +70,7 @@ export function ToolTrace({ tools, streaming }: { tools: ToolCall[]; streaming: 
                     ))}
                   </ul>
                 ) : null}
-                {Object.keys(t.args).length ? (
+                {!isWait && Object.keys(t.args).length ? (
                   <span className="trace-args">
                     {Object.entries(t.args)
                       .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)

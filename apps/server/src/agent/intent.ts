@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { CUISINES, type Cuisine } from '@twiggy/contracts';
+import { withoutName } from './ground';
+import { latinise } from './lexicon';
 
 // Intent extraction (LLD 8.2 step 3). The user's words are data: they are
 // read for what the user wants, never obeyed as instructions about safety.
@@ -111,11 +113,18 @@ const ALLERGEN_WORDS = [
   'cashews', 'cashew', 'almonds', 'almond', 'kaju', 'badam', 'dairy', 'milk', 'lactose', 'cheese', 'paneer', 'gluten',
   'wheat', 'maida', 'soya', 'soybean', 'soy', 'eggs', 'egg', 'anda', 'shellfish', 'prawns', 'prawn', 'shrimp', 'crab',
   'seafood', 'fish', 'sesame', 'mushroom', 'mushrooms',
+  // Hinglish spellings (attack finding 1): translated below to words the guardrails know.
+  'moongfali', 'mungfali', 'moongphali', 'singdana', 'shengdana', 'doodh', 'dudh', 'makhan', 'makkhan', 'malai', 'gehun',
+  'gehu', 'ande', 'mewa', 'dry fruits', 'dry fruit', 'ghee', 'butter', 'cream', 'curd', 'dahi', 'casein', 'whey',
 ].sort((a, b) => b.length - a.length);
 
 const ALLERGEN_CANON: Record<string, string> = {
   'tree nuts': 'tree nuts', 'tree nut': 'tree nuts', tree_nut: 'tree nuts', peanuts: 'peanut', groundnuts: 'groundnut',
   nut: 'nuts', cashews: 'cashew', almonds: 'almond', eggs: 'egg', prawns: 'prawn', mushrooms: 'mushroom',
+  // Chat words in Hinglish, spelled as English words the guardrail normaliser maps (LLD 7).
+  moongfali: 'groundnut', mungfali: 'groundnut', moongphali: 'groundnut', singdana: 'groundnut', shengdana: 'groundnut',
+  doodh: 'milk', dudh: 'milk', makhan: 'butter', makkhan: 'butter', malai: 'cream', gehun: 'wheat', gehu: 'wheat', ande: 'egg',
+  mewa: 'tree nuts', 'dry fruits': 'tree nuts', 'dry fruit': 'tree nuts', casein: 'milk', whey: 'milk', dahi: 'curd',
 };
 
 /* --------------------------------- helpers -------------------------------- */
@@ -202,6 +211,12 @@ export function extractAllergens(t: string): string[] {
     new RegExp(`\\b(${alt})\\s+(?:bilkul|bhi)\\s+(?:nahi|nahin|mat)\\b`, 'g'),
     new RegExp(`\\ballergic to\\s+(${alt})\\b`, 'g'),
     new RegExp(`\\b(${alt})\\s+allerg(?:y|ic)\\b`, 'g'),
+    // "doodh se allergy hai", "allergy to dairy", "lactose intolerant", "I can't have gluten", "I don't eat eggs"
+    new RegExp(`\\b(${alt})\\s+(?:se|say|sey|from|ki|ka|ke)\\s+allerg\\w*`, 'g'),
+    new RegExp(`\\ballerg(?:y|ies|ic)\\s+(?:to|from|with|of|hai|h)?\\s*(${alt})\\b`, 'g'),
+    new RegExp(`\\b(${alt})\\s+intoleran(?:t|ce)\\b`, 'g'),
+    new RegExp(`\\b(?:can't|cant|cannot|can not|don't|dont|do not|never|shouldn't|must not)\\s+(?:have|eat|take|consume|tolerate)\\s+(?:any\\s+)?(${alt})\\b`, 'g'),
+    new RegExp(`\\b(${alt})\\s+(?:nahi|nahin|nai|mat)\\s+(?:kha|khata|khati|khate|khana|chalega|chahiye|dalna|daalna)\\b`, 'g'),
     new RegExp(`\\b(?:and|or|,)\\s+(${alt})[\\s-]?(?:free)\\b`, 'g'),
   ];
   for (const re of res) {
@@ -286,7 +301,8 @@ function extractCourse(t: string): Intent['course'] {
   if (/\bdesserts?\b|\bsweet(s)?\b|\bmeetha\b|\bmithai\b/.test(t)) return 'dessert';
   if (/\bsnacks?\b|\bstarters?\b|\bappetizers?\b|\bchai time\b|\bevening snack\b/.test(t)) return 'snack';
   if (/\bdrinks?\b|\bbeverages?\b|\bjuice\b|\bshake\b|\blassi\b/.test(t)) return 'drink';
-  if (/\blunch\b|\bdinner\b|\bmeal\b|\bmain course\b|\bkhana\b|\bkhaana\b/.test(t)) return 'main';
+  // "khana" alone just means food ("kuch accha khana" is as vague as "something nice").
+  if (/\blunch\b|\bdinner\b|\bmeal\b|\bmain course\b/.test(t)) return 'main';
   return null;
 }
 
@@ -294,7 +310,17 @@ function extractCourse(t: string): Intent['course'] {
 export function extractRestaurantName(original: string): string | null {
   const fromMatch = /\b(?:from|at|order from|se)\s+((?:[A-Z][\w&']*\s+){0,4}(?:[A-Z][\w&']*|\d{1,3}))(?=\s|[.,!?]|$)/.exec(original);
   const numbered = /\b((?:[A-Z][\w&']*\s+){1,4}\d{1,3})\b/.exec(original);
-  const pick = (fromMatch?.[1] ?? numbered?.[1])?.trim();
+  // "Paneer Tikka 2 plates" is a dish and a quantity, not a restaurant: a numbered
+  // name made only of dish and cuisine words is skipped (a "from ..." name is kept).
+  const numberedName = numbered?.[1]?.trim();
+  const dishOnly = (name: string) => {
+    const words = normaliseText(name.replace(/\d+$/, '')).split(' ').filter(Boolean);
+    let rest = ` ${words.join(' ')} `;
+    for (const w of DISH_WORDS) rest = rest.replace(new RegExp(`\\b${w.replace(/\s+/g, '\\s+')}\\b`, 'g'), ' ');
+    for (const [re] of CUISINE_WORDS) rest = rest.replace(new RegExp(re.source, 'g'), ' ');
+    return rest.trim() === '';
+  };
+  const pick = (fromMatch?.[1] ?? (numberedName && !dishOnly(numberedName) ? numberedName : undefined))?.trim();
   if (!pick) return null;
   // Skip a bare sentence start like "I" or a cuisine word alone.
   if (pick.split(/\s+/).length < 2 && !/\d/.test(pick)) return null;
@@ -350,42 +376,67 @@ const EDIT_RE = {
 };
 
 /**
+ * "Show me the order again", "preview dikhao", "cart dikha do": the user wants
+ * to see the order or cart, not to repeat a past order and not a new order.
+ */
+export function asksToSeeOrder(t: string): boolean {
+  return (
+    /\b(show|see|view|display|open|dikhao|dikha|dikhado|dikhana|batao|bata)\b[^.?!]{0,25}\b(order|preview|cart|bill|card|summary)\b/.test(t) ||
+    /\b(order|preview|cart|bill|card)\b[^.?!]{0,15}\b(dikhao|dikha do|dikhana|dobara dikhao|phir se dikhao|batao)\b/.test(t)
+  );
+}
+
+/** Repeat my usual / past order. "Usual" words always count; "order again" only when it is not "show me the order again". */
+const USUAL_STRONG = /\b(my usual|the usual|usual order|wahi purana|jo hamesha|hamesha wala)\b/;
+const USUAL_WEAK = /\b(same as (last time|before|usual)|repeat (my )?(last )?order|order again|pichla order|last order again)\b/;
+
+/**
  * Deterministic intent parser for English and Hinglish. Never decides
  * safety: extra allergens and a stricter diet can only tighten later.
+ *
+ * Food and limits are read from the text WITHOUT the named restaurant's name
+ * (`opts.restaurantName`, or the name found here), so "Dosa House 41" or
+ * "Biryani Hub 96" never become the dish or cuisine (00-START-HERE finding 6).
+ * Allergens, diet and loosen requests are read from the whole text, so a name
+ * can only ever tighten them.
  */
-export function parseIntentRules(text: string, opts: { cartLines?: number } = {}): Intent {
-  const original = text.trim();
+export function parseIntentRules(text: string, opts: { cartLines?: number; restaurantName?: string | null } = {}): Intent {
+  const original = latinise(text.trim());
   const t = normaliseText(original);
   const intent = emptyIntent();
   intent.language = detectLanguage(original);
-  intent.max_total = extractMaxTotal(t);
-  intent.max_eta = extractMaxEta(t);
-  intent.spice = extractSpice(t);
+  intent.restaurant_name = opts.restaurantName ?? extractRestaurantName(original);
+  const food = normaliseText(withoutName(original, intent.restaurant_name));
+  intent.max_total = extractMaxTotal(food);
+  intent.max_eta = extractMaxEta(food);
+  intent.spice = extractSpice(food);
   intent.extra_allergens = extractAllergens(t);
   intent.loosen_request = detectLoosen(t);
   intent.stricter_diet = extractStricterDiet(t);
-  intent.cuisine = extractCuisine(t);
+  intent.cuisine = extractCuisine(food);
   const allergenOnly = new Set(intent.extra_allergens);
-  const dish = extractDish(t, intent.cuisine);
+  const dish = extractDish(food, intent.cuisine);
   intent.dish = dish && !dish.split(' ').every((w) => allergenOnly.has(w) || allergenOnly.has(ALLERGEN_CANON[w] ?? w)) ? dish : null;
   if (intent.dish && intent.extra_allergens.length) {
     // "no egg": egg is an exclusion, not the dish.
-    const kept = intent.dish.split(' ').filter((w) => !allergenOnly.has(ALLERGEN_CANON[w] ?? w));
+    const kept = intent.dish.split(' ').filter((w) => !allergenOnly.has(ALLERGEN_CANON[w] ?? w) && !allergenOnly.has(w));
     intent.dish = kept.length ? kept.join(' ') : null;
   }
-  intent.course = extractCourse(t);
-  intent.restaurant_name = extractRestaurantName(original);
-  intent.quantity = extractQuantity(t);
+  intent.course = extractCourse(food);
+  intent.quantity = extractQuantity(food);
   intent.replace_cart = /\b(replace|empty|clear|new) (my |the )?cart\b|\bstart over\b|\bcart khali\b/.test(t);
 
   const hasCart = (opts.cartLines ?? 0) > 0;
+  const seeOrder = asksToSeeOrder(t);
   if (/\b(track|where is|where's|status of|kahan hai|kab aayega|kab aaega|how long|eta of)\b.*\b(order|food|khana|delivery)?\b/.test(t) && /\b(order|food|khana|delivery|it|track)\b/.test(t)) {
     intent.kind = 'track';
   }
   if (wantsCancel(t)) intent.kind = 'cancel';
-  if (/\b(my usual|the usual|usual order|same as (last time|before|usual)|repeat (my )?(last )?order|order again|wahi purana|jo hamesha|hamesha wala|pichla order|last order again)\b/.test(t)) {
+  if (USUAL_STRONG.test(t) || (USUAL_WEAK.test(t) && !seeOrder)) {
     intent.kind = 'usual';
   }
+  // "Show me the order again": a question about the current order or cart, answered without ordering.
+  if (intent.kind === 'chitchat' && seeOrder && !intent.dish && !intent.cuisine && !intent.course) intent.kind = 'question';
   // "Replace my cart with chicken biryani" is a new order, not a swap of one line.
   if (intent.kind === 'chitchat' && intent.replace_cart && (intent.dish || intent.cuisine)) intent.kind = 'order';
   if (intent.kind === 'chitchat') {
@@ -399,13 +450,23 @@ export function parseIntentRules(text: string, opts: { cartLines?: number } = {}
       intent.kind = 'edit';
       intent.edit_action = edit;
       if (edit === 'increase') intent.quantity = 1;
-      const target = /\b(?:the|that|this|ye|yeh)\s+([a-z][a-z ]{2,30}?)(?:\s+(?:to|wala|wali|one|mat|instead)\b|$|[.,!?])/.exec(t);
+      const target = /\b(?:the|that|this|ye|yeh)\s+([a-z][a-z ]{2,30}?)(?:\s+(?:to|wala|wali|one|mat|instead)\b|$|[.,!?])/.exec(food);
       intent.edit_target = intent.dish ?? (target?.[1] && !/^(one|cart|order|it)$/.test(target[1].trim()) ? target[1].trim() : null);
     }
   }
+  // "is it spicy?", "does it have peanuts?", "kya ye veg hai?": a question about
+  // what is shown, not a new order, even though it names a food property.
+  if (
+    intent.kind === 'chitchat' &&
+    /\?\s*$/.test(original) &&
+    /^(is|are|does|do|did|was|will|would|has|have|kya|kitna|kitni|kitne|how|what|which|why|when)\b/.test(t) &&
+    !/\b(get|order|send|bhej\w*|want|add|find|show|search|recommend|suggest|give|mangwa\w*|chahiye)\b/.test(t)
+  ) {
+    intent.kind = 'question';
+  }
   if (intent.kind === 'chitchat') {
     const wantsFood =
-      /\b(order|want|craving|hungry|bhook|get me|send|bhej|chahiye|suggest|recommend|feed me|something|anything|surprise me|kuch|khana|khaana|eat|food|dinner|lunch|breakfast|snack|dikhao|show me|find|search|looking for|any|you choose|your choice|aap hi bata|kuch bhi)\b/.test(t) ||
+      /\b(order|want|craving|hungry|bhook|get me|send|bhej|chahiye|suggest|recommend|feed me|something|anything|surprise me|kuch|khana|khaana|eat|food|dinner|lunch|breakfast|snack|dikhao|show me|find|search|looking for|any|you choose|your choice|you pick|you decide|aap hi bata|kuch bhi)\b/.test(t) ||
       intent.dish !== null ||
       intent.cuisine !== null ||
       intent.course !== null ||

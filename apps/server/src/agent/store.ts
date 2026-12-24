@@ -16,7 +16,19 @@ export interface StoredMessage {
 
 export type MessagePart =
   | { type: 'text'; text: string }
-  | { type: 'event'; event: Record<string, unknown> };
+  | { type: 'event'; event: Record<string, unknown> }
+  /** Genie's own notes for the next turn (genie.ts TurnMemo). Never streamed, never sent to a model. */
+  | { type: 'memo'; memo: TurnMemo };
+
+/** What a turn remembers for the next one. */
+export interface TurnMemo {
+  /** The restaurant the user named (resolved) or accepted; dishes must come from it. */
+  focus?: { id: string; name: string };
+  /** The near match offered when the named restaurant was not found. */
+  offered?: { id: string; name: string };
+  /** What the user asked for in the turn that offered the near match, so "yes" keeps it. */
+  wanted?: { dish: string | null; cuisine: string | null; course: string | null };
+}
 
 export interface Conversation {
   id: string;
