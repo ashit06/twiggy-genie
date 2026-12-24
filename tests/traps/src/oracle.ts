@@ -1,4 +1,4 @@
-// Owner: lane G. Independent safety check, written from LLD 7 and the raw
+// Independent safety check, written from LLD 7 and the raw
 // dataset. It deliberately does not import packages/domain/src/guardrails or
 // the fakes: a bug shared with them would hide itself.
 import type { RawDish } from './dataset';

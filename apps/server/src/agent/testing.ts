@@ -13,7 +13,7 @@ import { readPrompt, type ToolStep, type V4CallOptions, type V4StreamPart } from
 import { parseTurnContext, type TurnContext } from './prompt';
 import type { ResolvedModel } from './providers';
 
-// Test helpers for lane E: a scripted fake model (AI SDK MockLanguageModelV4)
+// Test helpers for the agent module: a scripted fake model (AI SDK MockLanguageModelV4)
 // and a chat app over the in-memory fakes. Imported by tests only.
 
 export type ScriptStep =

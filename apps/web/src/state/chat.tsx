@@ -58,7 +58,7 @@ function loadTranscript(userId: string): ChatState {
 /**
  * Owns the conversation and the cart for the signed-in user. The transcript
  * is kept in sessionStorage so a refresh keeps what is on screen (the server
- * has no endpoint to reload a conversation; noted in the lane F handoff).
+ * has no endpoint to reload a conversation).
  */
 export function ChatProvider({ userId, children }: { userId: string; children: ReactNode }) {
   const { expired } = useAuth();

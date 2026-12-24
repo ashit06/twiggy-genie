@@ -1,6 +1,6 @@
 import { ROAD_FACTOR, SPEED_KMPH, type Eta } from '@twiggy/contracts';
 
-// FAKE helper. Lane B owns the real ETA in packages/domain/src/catalog.
+// FAKE helper. the catalogue module owns the real ETA in packages/domain/src/catalog.
 
 export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371;

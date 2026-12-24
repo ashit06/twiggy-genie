@@ -1,4 +1,4 @@
-// Owner: lane G. Runs eval cases end to end over HTTP: a fresh eval token per
+// Runs eval cases end to end over HTTP: a fresh eval token per
 // case, the real chat endpoint, a scripted user for follow-up turns, and the
 // cart and latest order read over MCP after every turn. Scoring reads this
 // trace; it never asks another LLM.

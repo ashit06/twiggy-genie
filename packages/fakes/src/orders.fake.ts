@@ -28,7 +28,7 @@ import type { FakeCartService } from './cart.fake';
 import type { FakeContext, FakeOrder } from './store';
 
 // FAKE OrderService, event bus and ticker. Implements the LLD 6 checks in
-// memory (no transactions, no locking). Lane C builds the real one on
+// memory (no transactions, no locking). the orders module builds the real one on
 // Postgres; only that one can prove one order per confirmation under load.
 
 const STAGES = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'] as const;

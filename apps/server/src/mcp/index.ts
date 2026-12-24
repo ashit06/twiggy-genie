@@ -7,7 +7,7 @@ import type { AppEnv } from '../http/types';
 import { consoleToolLogger, type ToolLogger } from './results';
 import { mcpServerFactory, toAuthInfo, type McpServices } from './server';
 
-// Owner: lane D. Mounted at /mcp by app.ts.
+// Mounted at /mcp by app.ts.
 //
 // - Bearer tokens only (Authorization header). Accepted kinds: mcp (user
 //   tokens from "connect your assistant"), eval and internal (Genie). The

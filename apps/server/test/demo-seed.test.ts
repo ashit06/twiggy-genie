@@ -6,7 +6,7 @@ import { seedDemoAccount } from '../src/demo-seed';
 import { chatHttp, eventsOf, orderCount, startRealServer, type RealServer } from './real-harness';
 
 // The optional demo account: created only with DEMO_EMAIL and DEMO_PASSWORD,
-// hashed with lane A's hasher, idempotent, with past orders for "my usual".
+// hashed with the auth module's hasher, idempotent, with past orders for "my usual".
 
 let s: RealServer;
 let catalogData: CatalogData;

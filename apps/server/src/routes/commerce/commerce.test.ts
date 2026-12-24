@@ -8,7 +8,7 @@ import { createApp } from '../../app';
 import { testConfig } from '../../config';
 import { createContainer, type Container } from '../../container';
 
-// The commerce routes over the real catalogue and cart services (lane B), with
+// The commerce routes over the real catalogue and cart services (the catalogue module), with
 // the Phase 0 fakes for auth and profiles.
 
 let h: DbHandle;

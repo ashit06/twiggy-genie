@@ -1,4 +1,4 @@
-// Owner: lane G. Trap suite runner (06-TEST-PLAN section 4). Each trap gets
+// Trap suite runner (06-TEST-PLAN section 4). Each trap gets
 // fresh eval tokens, talks to /mcp through a real MCP client, and checks the
 // final cart and orders, not just the reply. Traps that need a fake clock or a
 // profile change run only when local hooks exist; on a remote URL they are

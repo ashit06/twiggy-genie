@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 // Hindi allergen spelling -> peanut/dairy dish reaches an order.
 import { user, short } from './lib';
 for (const [allergen, dish] of [['moongfali', 'D0164'], ['doodh', 'D0602'], ['singdana', 'D0164']] as const) {

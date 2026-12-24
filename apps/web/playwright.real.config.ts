@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test';
 
-// Browser tests against the REAL server (integrator, Phase 2): the production
+// Browser tests against the REAL server: the production
 // web build served by apps/server, SERVICES=real (the default) on a fresh
 // in-memory PGlite, LLM_PROVIDER=mock (a deterministic rule-based model, not
 // an LLM; no network). Installed Chrome (channel "chrome"), no downloads.

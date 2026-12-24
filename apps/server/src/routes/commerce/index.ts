@@ -5,7 +5,7 @@ import { sendError } from '../../http/errors';
 import type { AppEnv } from '../../http/types';
 import { requireAuth } from '../auth/middleware';
 
-// Owner: lane B. Mounted at /api (LLD 4):
+// Mounted at /api (LLD 4):
 //   GET   /restaurants             search_restaurants, query params (cookie or bearer)
 //   GET   /restaurants/:id/menu    get_menu (cookie or bearer)
 //   GET   /cart                    view_cart (session cookie)

@@ -23,7 +23,7 @@ import { SERVER_INSTRUCTIONS, TOOL_DESCRIPTIONS } from './descriptions';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { authFromInfo, mcpServerFactory, toAuthInfo, type McpServices } from './server';
 
-// Lane D contract tests: the real /mcp route (bearer gate + createMcpHandler)
+// the MCP module contract tests: the real /mcp route (bearer gate + createMcpHandler)
 // over the in-memory fakes, driven by the v2 client (2025 and 2026-07-28
 // eras) and the v1 client. /mcp does not touch the database, so the
 // container gets a placeholder db handle.

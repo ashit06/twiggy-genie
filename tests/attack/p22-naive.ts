@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 import { user } from './lib';
 const cases: [any, any][] = [
   [{ diet: 'jain', city: 'Mumbai' }, { query: 'light lunch' }],

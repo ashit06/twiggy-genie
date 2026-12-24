@@ -9,7 +9,7 @@ import { createMockModel, MOCK_MODEL_ID } from './mock-model';
 // Provider choice from env (LLD 10). The model id is always configuration:
 // we never hard-code one. Suggested values (checked against the model ids
 // listed in the installed provider packages, December 2026) are in
-// docs/handoffs/E.md and the README.
+// the README.
 //
 // LLM_PROVIDER=mock is a small deterministic rule-based model for local demos
 // and browser tests. It is never chosen silently: with no provider configured

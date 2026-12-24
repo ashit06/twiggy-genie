@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 import { user } from './lib';
 const a = await user({ diet: 'veg', city: 'Bengaluru' });
 for (const q of ['🍕🍕', 'पनीर', 'pizza', 'sushi', 'burger', 'pasta', 'ice cream', 'paneer tikka', 'gulab jamun', 'paneer biryani', 'veg biryani', 'chikki', 'xyzzy', 'cold drink', 'coke', 'non spicy', 'not spicy', 'no onion garlic']) {

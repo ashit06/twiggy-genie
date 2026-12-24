@@ -1,5 +1,4 @@
 // AuthService: sign up, log in, sessions, MCP/eval/internal tokens (LLD 4, 4.1).
-// Owner: lane A.
 export { createAuthService, MAX_ACTIVE_MCP_TOKENS, type AuthServiceDeps } from './service';
 export {
   createPasswordHasher,

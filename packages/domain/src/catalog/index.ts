@@ -1,4 +1,4 @@
-// CatalogService: in-memory catalogue, search, menu, ETA (LLD 3, 5). Owner: lane B.
+// CatalogService: in-memory catalogue, search, menu, ETA (LLD 3, 5).
 export { createCatalogService, type CatalogDeps, type RealCatalogService } from './service';
 export { catalogDataFromDataset, loadCatalogData, type CatalogData } from './data';
 export { cartEta, computeEta, haversineKm, travelMinutes, type LatLng } from './geo';

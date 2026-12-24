@@ -1,4 +1,4 @@
-// Owner: lane G. Eval runner per docs/06-TEST-PLAN.md section 6.
+// Eval runner per docs/06-TEST-PLAN.md section 6.
 //   npm run eval -- --url https://your-app.example --concurrency 4 --ids 1-40
 //   npm run eval -- --url ... --ids 1-40,C1-C12 --repeat 3
 //   npm run eval -- --fake            FAKE stack and FAKE scripted agent, written to a temp folder only

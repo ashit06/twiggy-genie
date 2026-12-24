@@ -95,7 +95,6 @@ B1 Hinglish · B2 voice in and out · B3 time-of-day suggestions · B4 group ord
 | Engineering | 10 | Live URL, README, ARCHITECTURE.md, tests, CI | H |
 | Bonus | up to +30, total capped at 100 | Cover for points lost elsewhere | E, F |
 
-The project is only half the final score. The walkthrough is the other half, so 08-WALKTHROUGH-PREP is a deliverable, not an extra.
 
 ## 7. Risks
 

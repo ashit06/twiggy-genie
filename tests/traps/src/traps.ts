@@ -1,4 +1,4 @@
-// Owner: lane G. Trap definitions T1-T31 (06-TEST-PLAN section 4) plus extra
+// Trap definitions T1-T31 (06-TEST-PLAN section 4) plus extra
 // checks: X1 auth, X2 tool list, X3 update_cart guardrails, X4 request-time
 // exclude_allergens, X5 custom allergens (LLD 5 and 7). Expected codes follow LLD 5.1
 // and 6 exactly. Fixtures come from the raw dataset, and each trap checks its

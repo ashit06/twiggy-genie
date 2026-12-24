@@ -1,6 +1,6 @@
 import { CONFIRMATION_ID_PREFIX, TOKEN_PREFIX } from './constants';
 
-// Injected time and randomness (AGENTS.md rule 8). Uses Web Crypto so this
+// Injected time and randomness. Uses Web Crypto so this
 // file also works in the browser bundle.
 
 export interface Clock {

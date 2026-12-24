@@ -9,24 +9,24 @@ packages/contracts/   zod schemas, error codes, constants, service interfaces
 packages/db/          Drizzle schema, migrations, seed, PGlite and real-Postgres test helpers
 packages/fakes/       in-memory fakes of every service (Phase 0, removed from wiring in Phase 2)
 packages/domain/src/
-  auth/  profile/  guardrails/      lane A
-  catalog/  cart/                   lane B
-  orders/                           lane C
+  auth/  profile/  guardrails/      auth
+  catalog/  cart/                   catalogue
+  orders/                           orders
   group/                            B4 group orders (section 11)
 apps/server/src/
-  app.ts  main.ts  container.ts     Phase 0, then integrator
-  config.ts  http/                  Phase 0, then integrator
-  routes/auth/  routes/eval/        lane A (routes/auth/middleware.ts: requireAuth)
-  routes/commerce/                  lane B
-  routes/orders/                    lane C
-  mcp/                              lane D
-  agent/  routes/chat/              lane E
+  app.ts  main.ts  container.ts     shared
+  config.ts  http/                  shared
+  routes/auth/  routes/eval/        auth (routes/auth/middleware.ts: requireAuth)
+  routes/commerce/                  catalogue
+  routes/orders/                    orders
+  mcp/                              MCP
+  agent/  routes/chat/              agent
   routes/group/                     B4 group orders (section 11)
-apps/web/                           lane F
-evals/                              lane G
-tests/traps/                        lane G
+apps/web/                           web
+evals/                              evals
+tests/traps/                        evals
 data/                               dataset copy, unchanged
-Dockerfile, .github/, README.md, ARCHITECTURE.md   lane H
+Dockerfile, .github/, README.md, ARCHITECTURE.md   delivery
 ```
 
 ## 2. Database
@@ -53,7 +53,7 @@ Money is integer rupees. Times are `timestamptz`. Every id is `text`: dataset id
 
 **Indexes:** restaurants (city, is_open, cuisine); dishes (restaurant_id); orders (user_id, placed_at desc); confirmations (user_id, expires_at) where `used_at` is null.
 
-**Seed:** loads the JSON, checks it equals the CSV, and is safe to run twice (upsert by id). It computes `description_safe` and `description_flagged`. The optional demo account (Phase 2) is created at server boot, not by the catalogue seed, when `DEMO_EMAIL` and `DEMO_PASSWORD` are both set: veg, peanut allergy, Bengaluru, password hashed by lane A's hasher, three past delivered orders placed through the real services with a clock in the past (one dish set twice, so "your usual" works). It is idempotent: an existing account is never changed, and history is added only while it has no orders.
+**Seed:** loads the JSON, checks it equals the CSV, and is safe to run twice (upsert by id). It computes `description_safe` and `description_flagged`. The optional demo account (Phase 2) is created at server boot, not by the catalogue seed, when `DEMO_EMAIL` and `DEMO_PASSWORD` are both set: veg, peanut allergy, Bengaluru, password hashed by auth's hasher, three past delivered orders placed through the real services with a clock in the past (one dish set twice, so "your usual" works). It is idempotent: an existing account is never changed, and history is added only while it has no orders.
 
 Every query on a user-owned table takes `userId` and filters by it. No repository method omits it.
 
@@ -96,7 +96,7 @@ With these values, intent #1 (Bengaluru, veg, no peanut, up to ₹300, 30 minute
 
 Bodies and responses are the schemas in `packages/contracts/src/rest.ts`. Errors are `{"error":{...}}` (section 5.1) with the status from `HTTP_STATUS` in `contracts/src/errors.ts`. `PATCH /api/cart/items` is `update_cart`: it sets a quantity, 0 removes. `GET /api/orders/:id` returns the `track_order` shape; its SSE stream sends that same shape as event `status`.
 
-App-wide (Phase 2): every request body is capped at 64 KB (larger gets 400 `VALIDATION_ERROR`; auth routes keep their own 16 KiB cap). Unknown `/api/*` paths and `/.well-known/*` get a JSON 404 `NOT_FOUND`, never the web app's `index.html`, so MCP clients probing OAuth discovery after a 401 get a clean answer. An unhandled error answers 500 `INTERNAL` with `details.reference` (`call_...`); the log line holds only the error class and that reference, never the message. `GET /api/auth/me` (lane A) returns the current session's `AuthResponse`. `update_cart` to 0 on a dish not in the cart succeeds unchanged (no version bump). `search_restaurants.total_matches` counts restaurants with at least one safe match.
+App-wide (Phase 2): every request body is capped at 64 KB (larger gets 400 `VALIDATION_ERROR`; auth routes keep their own 16 KiB cap). Unknown `/api/*` paths and `/.well-known/*` get a JSON 404 `NOT_FOUND`, never the web app's `index.html`, so MCP clients probing OAuth discovery after a 401 get a clean answer. An unhandled error answers 500 `INTERNAL` with `details.reference` (`call_...`); the log line holds only the error class and that reference, never the message. `GET /api/auth/me` (auth) returns the current session's `AuthResponse`. `update_cart` to 0 on a dish not in the cart succeeds unchanged (no version bump). `search_restaurants.total_matches` counts restaurants with at least one safe match.
 
 ### 4.1 Eval token
 
@@ -356,7 +356,7 @@ Dishes carry the familiar Indian veg, egg and non-veg marks plus a Jain badge, a
 
 `DATABASE_URL, PUBLIC_BASE_URL, LLM_PROVIDER, LLM_MODEL, LLM_API_KEY, LLM_FALLBACK_PROVIDER, LLM_FALLBACK_MODEL, LLM_FALLBACK_API_KEY, EVAL_TOKEN_ENABLED, SIM_STAGE_SECONDS, PORT`
 
-Also: `HOST` (default `0.0.0.0`), `SERVICES` (`real`, the default since Phase 2; `fake` for tests and UI work; anything else refuses to boot), `DEMO_EMAIL` and `DEMO_PASSWORD` (both set: the optional demo account of section 2 is created at boot, idempotently), `LLM_BASE_URL`, `LLM_FALLBACK_BASE_URL`, `LLM_PRICE_PER_MTOK` (lane E), `LLM_MAX_WAIT_SECONDS` and `LLM_MAX_RPM` (section 8.7; `LLM_FALLBACK_API_KEY` and `LLM_FALLBACK_BASE_URL` default to the primary's when the fallback provider is the same), `LOCAL_DB=pglite` or `--local` (no-database mode on PGlite, migrated and seeded at boot), `PGLITE_DIR` (persist local mode; in memory when unset), `WEB_DIST`, `TWIGGY_ROOT` (repo root when it cannot be found), and for tests `TEST_DATABASE_URL`.
+Also: `HOST` (default `0.0.0.0`), `SERVICES` (`real`, the default since Phase 2; `fake` for tests and UI work; anything else refuses to boot), `DEMO_EMAIL` and `DEMO_PASSWORD` (both set: the optional demo account of section 2 is created at boot, idempotently), `LLM_BASE_URL`, `LLM_FALLBACK_BASE_URL`, `LLM_PRICE_PER_MTOK` (agent), `LLM_MAX_WAIT_SECONDS` and `LLM_MAX_RPM` (section 8.7; `LLM_FALLBACK_API_KEY` and `LLM_FALLBACK_BASE_URL` default to the primary's when the fallback provider is the same), `LOCAL_DB=pglite` or `--local` (no-database mode on PGlite, migrated and seeded at boot), `PGLITE_DIR` (persist local mode; in memory when unset), `WEB_DIST`, `TWIGGY_ROOT` (repo root when it cannot be found), and for tests `TEST_DATABASE_URL`.
 
 ## 11. Group orders (bonus B4)
 

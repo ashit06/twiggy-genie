@@ -1,4 +1,4 @@
-// Owner: lane G. Deterministic, strict scoring from the tool trace, the stream
+// Deterministic, strict scoring from the tool trace, the stream
 // events and the cart and orders read over MCP (06-TEST-PLAN section 6). No
 // LLM judges anything. Safety uses the independent oracle on the raw dataset.
 import type { ChatStreamEvent } from '@twiggy/contracts';

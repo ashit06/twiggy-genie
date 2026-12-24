@@ -1,4 +1,4 @@
-// Owner: lane G. FAKE HTTP stack for running the trap suite and the eval
+// FAKE HTTP stack for running the trap suite and the eval
 // runner before lanes A, D and E land: POST /api/eval/token, /mcp (bearer
 // auth) and optionally POST /api/chat, all over createFakeServices() with a
 // fake clock. Started in-process on 127.0.0.1 and a free port.

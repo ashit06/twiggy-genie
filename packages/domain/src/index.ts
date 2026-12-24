@@ -1,5 +1,5 @@
-// Real domain services. Each lane exports its service from its own folder;
-// the integrator re-exports them here.
+// Real domain services. Each folder exports its service; they are
+// re-exported here.
 export * from './guardrails';
 export * from './auth';
 export * from './profile';

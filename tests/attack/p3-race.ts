@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 // Concurrency on real Postgres server (BASE=http://127.0.0.1:3272).
 import { user, short } from './lib';
 const sum = (xs: { ok: boolean; error: any }[]) => { const m: Record<string, number> = {}; for (const x of xs) { const k = x.ok ? 'OK' : x.error?.code ?? 'null'; m[k] = (m[k] ?? 0) + 1; } return m; };

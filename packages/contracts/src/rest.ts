@@ -80,7 +80,7 @@ export type RevokeTokenRequest = z.infer<typeof RevokeTokenRequestSchema>;
 /* ------------------------------- eval token ------------------------------- */
 
 /**
- * LLD 4.1. Raw strings: lane A normalises aliases, ignoring case and extra
+ * LLD 4.1. Raw strings: the auth module normalises aliases, ignoring case and extra
  * spaces. Unknown diet or city -> 400. Missing allergens -> [], city ->
  * Bengaluru, budget -> null.
  */

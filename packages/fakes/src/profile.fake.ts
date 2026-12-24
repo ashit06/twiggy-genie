@@ -1,7 +1,7 @@
 import { BudgetSchema, CITY_CENTRE, err, ok, type City, type GuardrailService, type Profile, type ProfileService, type ProfileUpdate, type Result } from '@twiggy/contracts';
 import type { FakeContext } from './store';
 
-// FAKE ProfileService (in memory). Lane A builds the real one.
+// FAKE ProfileService (in memory). the auth module builds the real one.
 
 export class FakeProfileService implements ProfileService {
   constructor(

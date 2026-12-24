@@ -87,7 +87,7 @@ describe('parseQuery', () => {
   });
 });
 
-describe('requests that look like names (tester findings)', () => {
+describe('requests that look like names (review findings)', () => {
   it.each([
     ['paneer with spice level 2', { terms: ['paneer'], minSpice: 2, maxSpice: 2 }],
     ['spice level 3 or less', { terms: [], maxSpice: 3 }],

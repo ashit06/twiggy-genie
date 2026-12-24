@@ -233,7 +233,7 @@ describe('errors and constants', () => {
   });
 });
 
-describe('tool-end restaurants (integrator, approved contract change)', () => {
+describe('tool-end restaurants', () => {
   const base = { type: 'tool-end', call_id: 'call_1', name: 'search_restaurants', ok: true, ms: 3, summary: '2 restaurants', error_code: null } as const;
   const r = (i: number) => ({ id: `R${String(i).padStart(3, '0')}`, name: `Place ${i}`, is_open: true, description_flagged: i === 7 });
 

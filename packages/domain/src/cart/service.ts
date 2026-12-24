@@ -39,7 +39,7 @@ import { checkAllergenList } from '../guardrails';
 //
 // Guards: diet, allergens and open status come from the injected
 // GuardrailService at add time (and whenever a quantity goes up). Another
-// city is only a warning here; preview and place block it (lane C).
+// city is only a warning here; preview and place block it (the orders module).
 
 export interface CartDeps {
   db: Database;
@@ -62,7 +62,7 @@ export interface CartLine {
   quantity: number;
 }
 
-/** Lock (creating if needed) the user's cart row inside `tx`. Lane C can use this to read and clear the cart in its own transaction. */
+/** Lock (creating if needed) the user's cart row inside `tx`. the orders module can use this to read and clear the cart in its own transaction. */
 export async function lockCart(tx: Transaction, userId: string, ids: IdGenerator, now: Date): Promise<{ cart: CartRow; lines: CartLine[] }> {
   let [row] = await tx.select().from(carts).where(eq(carts.userId, userId)).for('update');
   if (!row) {
@@ -101,7 +101,7 @@ export async function readCart(db: DbExecutor, userId: string): Promise<{ cart: 
   };
 }
 
-/** Empty a locked cart and bump its version. For lane C's place transaction. */
+/** Empty a locked cart and bump its version. For the orders module's place transaction. */
 export async function clearLockedCart(tx: Transaction, cart: CartRow, now: Date): Promise<void> {
   await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
   await tx

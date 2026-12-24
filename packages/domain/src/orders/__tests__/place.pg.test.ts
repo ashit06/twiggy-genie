@@ -30,7 +30,7 @@ const ids = new SequentialIds();
 const clock = new FakeClock(T0);
 const fakes = createFakeServices({ clock, ids, stageSeconds: STAGES });
 
-/** Profiles straight from the profiles table, as lane A's service will read them. */
+/** Profiles straight from the profiles table, as the auth module's service will read them. */
 const tableProfiles = (db: Database): OrderProfileSource => ({
   async get(userId: string): Promise<Result<Profile>> {
     const [r] = await db.select().from(profiles).where(eq(profiles.userId, userId));
@@ -151,7 +151,7 @@ describe('place_order on real Postgres', () => {
     const preview = await serviceOn(main.db).preview(u);
     if (!preview.ok) throw new Error(preview.error.message);
 
-    // Like lane B's cart service: bump the cart row and change items in one transaction, not yet committed.
+    // Like the catalogue module's cart service: bump the cart row and change items in one transaction, not yet committed.
     const writer = holdOpen(conns[0]!.db, async (tx) => {
       const [cart] = await tx.select().from(carts).where(eq(carts.userId, u)).for('update');
       await tx.update(carts).set({ version: cart!.version + 1 }).where(eq(carts.id, cart!.id));

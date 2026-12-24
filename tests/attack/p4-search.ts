@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 import { user } from './lib';
 const kind = (process.env.KIND ?? 'v2') as 'v1' | 'v2';
 const cases: [any, Record<string, unknown>][] = [

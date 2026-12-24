@@ -20,7 +20,7 @@ import {
 // the account has no orders at all.
 //
 // Everything goes through the real services: sign-up hashes the password with
-// lane A's hasher, and the past orders are added, previewed and placed with a
+// the auth module's hasher, and the past orders are added, previewed and placed with a
 // clock set in the past, so the guardrails check every dish and the rows have
 // the same shape as live orders.
 

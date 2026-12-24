@@ -1,7 +1,7 @@
 import { CITY_CENTRE, err, ok, type City, type Diet, type GuardrailService, type Profile, type ProfileService, type Result } from '@twiggy/contracts';
 
 // Test helper (not exported from the package): an in-memory ProfileService
-// so catalogue and cart tests do not depend on lane A's real one.
+// so catalogue and cart tests do not depend on the auth module's real one.
 
 export class StaticProfiles implements ProfileService {
   private readonly profiles = new Map<string, Profile>();

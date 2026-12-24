@@ -1,4 +1,4 @@
-// Owner: lane G. Aggregates case scores into the summary, the markdown report
+// Aggregates case scores into the summary, the markdown report
 // and FAILURES.md. Every number here is computed from scores of a real run.
 import type { EvalCase } from './cases';
 import type { CaseTrace } from './runner';

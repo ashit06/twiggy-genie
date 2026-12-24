@@ -1,4 +1,4 @@
-// Lane G trap suite and shared eval helpers.
+// the evals module trap suite and shared eval helpers.
 export * from './client';
 export * from './dataset';
 export * from './oracle';

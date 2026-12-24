@@ -24,7 +24,7 @@ import {
 import type { FakeContext, FakeToken, FakeUser } from './store';
 
 // FAKE AuthService. Passwords are kept in memory in plain text and tokens are
-// not hashed: never use outside tests and local development. Lane A builds
+// not hashed: never use outside tests and local development. the auth module builds
 // the real service.
 
 const DAY = 86_400_000;

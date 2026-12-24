@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 import { BASE } from './lib';
 export async function chat(token: string, message: string, conversation_id?: string, path = '/api/chat', extra: Record<string, unknown> = {}) {
   const res = await fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(path === '/api/chat' ? { message, conversation_id } : { conversation_id, ...extra }) });

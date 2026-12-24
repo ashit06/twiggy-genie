@@ -1,6 +1,6 @@
 import { activePreview, expect, say, signUp, test } from './fixtures';
 
-// Regression tests for the lane F tester findings.
+// Regression tests for the web module review findings.
 
 test('a profile change that the items break blocks an open preview and never claims "Free of" what it contains', async ({ page }) => {
   await signUp(page, { allergens: ['Peanut'] });

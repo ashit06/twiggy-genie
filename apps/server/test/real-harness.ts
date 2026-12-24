@@ -24,7 +24,7 @@ import { createApp } from '../src/app';
 import { testConfig, type AppConfig } from '../src/config';
 import { buildContainer, type Container } from '../src/container';
 
-// Real-service harness (integrator). The whole app with SERVICES=real on a
+// Real-service harness. The whole app with SERVICES=real on a
 // seeded database, served on a random local port, and driven only through its
 // public surfaces: REST over fetch, /mcp with the real MCP client, and the
 // NDJSON chat stream. Direct database reads are used only to count rows.

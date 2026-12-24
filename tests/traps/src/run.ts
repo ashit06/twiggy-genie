@@ -1,4 +1,4 @@
-// Owner: lane G. Trap suite T1-T31 (docs/06-TEST-PLAN.md section 4) over a
+// Trap suite T1-T31 (docs/06-TEST-PLAN.md section 4) over a
 // real MCP client.
 //   npm run test:traps -- --url https://your-app.example        remote: local-only traps are skipped
 //   npm run test:traps -- --fake                                 in-process FAKE stack with local hooks

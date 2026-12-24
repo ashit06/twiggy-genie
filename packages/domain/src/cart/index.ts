@@ -1,4 +1,4 @@
-// CartService (LLD 5). Owner: lane B.
+// CartService (LLD 5).
 export {
   clearLockedCart,
   createCartService,

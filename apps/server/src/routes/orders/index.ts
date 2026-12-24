@@ -12,7 +12,7 @@ import { sendError } from '../../http/errors';
 import type { AppEnv } from '../../http/types';
 import { requireAuth } from '../auth/middleware';
 
-// Owner: lane C. Mounted at /api (LLD 4, 6):
+// Mounted at /api (LLD 4, 6):
 //   GET /orders               newest first, { orders }
 //   GET /orders/:id           track_order shape
 //   GET /orders/:id/events    Server-Sent Events, event `status` with the

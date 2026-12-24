@@ -13,7 +13,7 @@ import type { AppEnv } from '../../http/types';
 import { createGenie, type Emit, type Genie } from '../../agent';
 import { requireAuth } from '../auth/middleware';
 
-// Owner: lane E (eval bearer tokens: integrator). Mounted at /api. POST /chat and POST /chat/confirm stream
+// Mounted at /api. POST /chat and POST /chat/confirm stream
 // NDJSON ChatStreamEvents (LLD 8.5): `start` first, `done` last. The user is
 // always the session's user; another user's conversation id is a 404.
 

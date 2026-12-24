@@ -7,7 +7,7 @@ import { httpMcpConnector, type McpConnector } from './mcp-client';
 import { parsePrice, parseResilience, resolveModels } from './providers';
 import { DbConversationStore, MemoryConversationStore, type ConversationStore } from './store';
 
-// Owner: lane E. Genie agent: MCP client to our own /mcp, turn algorithm
+// Genie agent: MCP client to our own /mcp, turn algorithm
 // (LLD 8.2), classifyConsent, decideAskOrAct, providers from env.
 
 export { Genie } from './genie';

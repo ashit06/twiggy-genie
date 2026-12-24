@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 // Preview, wait past the 10-minute TTL, then place (real clock).
 import { user, short } from './lib';
 const u = await user({ diet: 'veg', city: 'Bengaluru' });

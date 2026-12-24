@@ -20,7 +20,7 @@ import {
 } from '@twiggy/contracts';
 import type { FakeContext } from './store';
 
-// FAKE CartService (in memory). Lane B builds the real one.
+// FAKE CartService (in memory). the catalogue module builds the real one.
 
 export class FakeCartService implements CartService {
   constructor(

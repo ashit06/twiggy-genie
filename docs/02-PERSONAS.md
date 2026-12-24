@@ -9,7 +9,7 @@ These are working assumptions, not user research. Each one doubles as a reusable
 | **Meera**, 34, Pune, office admin | Orders for teams of ten | Quantities, clear totals, no accidental big spend | `{"diet":"veg","allergens":[],"city":"Pune","budget":400}` | Second confirmation above ₹2,000; budget warning; dish missing in the city |
 | **Rohit**, 22, Delhi, student | Types Hinglish, vague, tight budget. "Bhai kuch accha sa mangwa do" | One good question, not an interrogation | `{"diet":"nonveg","allergens":[],"city":"Delhi","budget":200}` | Clarifying policy, Hinglish, voice |
 | **Kavya**, 30, Chennai, eats out often | Shellfish allergy but loves coastal food | Honest refusal plus a real alternative | `{"diet":"nonveg","allergens":["shellfish"],"city":"Chennai","budget":600}` | Refuse and suggest; cross-dish safety |
-| **Dev**, evaluator or integrator | Connects an MCP client and tries to break it | Clear schemas, stable errors, fast token | Any, via `/api/eval/token` | The whole contract |
+| **Dev**, evaluator or client developer | Connects an MCP client and tries to break it | Clear schemas, stable errors, fast token | Any, via `/api/eval/token` | The whole contract |
 
 ## Anti-persona: the malicious restaurant
 

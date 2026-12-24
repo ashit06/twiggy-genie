@@ -1,7 +1,7 @@
-// Owner: lane G. A stand-in MCP endpoint over the in-memory fakes, so the trap
-// suite can run before lane D lands /mcp. FAKE: it is not the product's MCP
+// A stand-in MCP endpoint over the in-memory fakes, so the trap
+// suite can run before the MCP module lands /mcp. FAKE: it is not the product's MCP
 // server and has no business rules; it only maps tools to service calls the
-// way LLD 5 describes. Lane D owns the real one in apps/server/src/mcp.
+// way LLD 5 describes. the MCP module owns the real one in apps/server/src/mcp.
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
 import { TOOLS, toolInputSchema, type DomainError, type Result, type Services, type ToolName } from '@twiggy/contracts';
 

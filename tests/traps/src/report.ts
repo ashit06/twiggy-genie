@@ -1,4 +1,4 @@
-// Owner: lane G. Plain-text and markdown output for trap results.
+// Plain-text and markdown output for trap results.
 import { summarise, type TrapResult } from './suite';
 
 export function formatReport(results: readonly TrapResult[], meta: { url: string; client: string; local: boolean }): string {

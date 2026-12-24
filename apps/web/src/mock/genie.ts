@@ -30,7 +30,7 @@ function mockTraceRestaurants(name: string, r: MockResult<unknown>): { restauran
   return out.length ? { restaurants: out } : {};
 }
 
-// MOCK ONLY (dev and tests). A scripted stand-in for the Genie agent (lane E).
+// MOCK ONLY (dev and tests). A scripted stand-in for the Genie agent (the agent module).
 // It reads a few keywords, drives the mock backend through the same tool
 // names the real agent uses, and emits contract-valid NDJSON events. It is
 // deliberately simple: it exists so every screen state can be exercised.

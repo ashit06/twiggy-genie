@@ -5,7 +5,7 @@ import { createAuthService, createGuardrailService, createProfileService, TEST_S
 import { testConfig, type AppConfig } from '../../config';
 import { createContainer, type Container } from '../../container';
 
-// Test-only: the Phase 0 fake container with lane A's real auth, profile and
+// Test-only: the Phase 0 fake container with the auth module's real auth, profile and
 // guardrail services on a fresh PGlite database. Other services stay fakes.
 // Imported by tests only, never by main.ts.
 

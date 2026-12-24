@@ -1,8 +1,7 @@
 import type { Page } from '@playwright/test';
 
 /**
- * A focused accessibility audit run in the page (no axe-core is installed;
- * see the lane F handoff). It reports the serious, objective problems:
+ * A focused accessibility audit run in the page (no axe-core is installed). It reports the serious, objective problems:
  * controls without an accessible name, form fields without a label, duplicate
  * ids, a missing lang or h1, positive tabindex, unlabelled meaningful SVGs,
  * and text below WCAG AA contrast (4.5:1, or 3:1 for large text).

@@ -15,7 +15,7 @@ import { createOrderTicker, type OrderTicker } from '../ticker';
 // Test wiring: the real order service and ticker on a real database (PGlite
 // or Postgres), with the in-memory fakes standing in for the profile,
 // catalogue and guardrail services that other lanes own. Cart rows are
-// written straight into the tables, as lane B's cart service would.
+// written straight into the tables, as the catalogue module's cart service would.
 
 export const STAGES: StageSeconds = { PLACED: 45, ACCEPTED: 45, PREPARING: 60, OUT_FOR_DELIVERY: 60 };
 export const T0 = '2026-01-01T12:00:00.000Z';

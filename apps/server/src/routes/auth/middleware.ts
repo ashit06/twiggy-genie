@@ -6,7 +6,7 @@ import { sendError } from '../../http/errors';
 import type { AppEnv } from '../../http/types';
 import { crossSiteRejection } from './security';
 
-// Owner: lane A. Protect a route with
+// Protect a route with
 //   app.use('/x/*', requireAuth(container, ['session']))
 // then read the caller from c.var.auth. Never read a user id from input.
 

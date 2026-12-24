@@ -1,5 +1,5 @@
-// Owner: lane G. DELIBERATELY UNSAFE variants of the fakes. They exist only to
-// prove the trap suite fails when a safety rule breaks (lane G "Done when").
+// DELIBERATELY UNSAFE variants of the fakes. They exist only to
+// prove the trap suite fails when a safety rule breaks (the evals module "Done when").
 // Never wire these into the app.
 import type { Dish, PlaceOrderInput, Profile, Restaurant, ToolName, UpdateCartInput } from '@twiggy/contracts';
 import type { FakeServices } from '@twiggy/fakes';

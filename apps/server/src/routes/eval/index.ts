@@ -6,7 +6,7 @@ import type { AppEnv } from '../../http/types';
 import { limitBody, noStore, parseBody } from '../auth/http';
 import { clientIp, RATE_LIMITS, RateLimiter, sendRateLimited } from '../auth/rate-limit';
 
-// Owner: lane A. Mounted at /api. POST /eval/token (LLD 4.1): public by
+// Mounted at /api. POST /eval/token (LLD 4.1): public by
 // contract, rate limited per IP, switched off with EVAL_TOKEN_ENABLED=false.
 // Each call creates a new, empty user and answers 200 {"token": "twg_..."}.
 

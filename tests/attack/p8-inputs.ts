@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 import { user, short } from './lib';
 const kind = (process.env.KIND ?? 'v2') as 'v1' | 'v2';
 const a = await user({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 300 }, kind);

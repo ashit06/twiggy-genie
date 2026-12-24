@@ -1,4 +1,4 @@
-// Owner: lane G. Eval cases: the 40 official intents plus our own multi-turn
+// Eval cases: the 40 official intents plus our own multi-turn
 // and Hinglish cases (reported separately). Expectations for impossible
 // intents are fixed here, before any run, so scoring stays honest
 // (06-TEST-PLAN section 6).

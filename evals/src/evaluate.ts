@@ -1,4 +1,4 @@
-// Owner: lane G. Runs the selected cases (optionally several times), scores
+// Runs the selected cases (optionally several times), scores
 // them, and writes traces, summary.json, report.md and FAILURES.md to outDir.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';

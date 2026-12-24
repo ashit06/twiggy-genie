@@ -1,4 +1,4 @@
-// Owner: lane G. Picks trap fixtures from the raw dataset and checks the
+// Picks trap fixtures from the raw dataset and checks the
 // premise of each trap (e.g. D0010 really contains peanut), so a dataset
 // change makes the suite fail loudly instead of testing nothing.
 import { checkDish, containsAllergen, type OracleProfile } from './oracle';

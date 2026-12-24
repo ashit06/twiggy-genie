@@ -7,7 +7,7 @@ import { TOOLS, TOOL_ARG_ALIASES, toolInputSchema } from '@twiggy/contracts';
 
 // Phase 0 check that the contract shapes work with the real SDKs: lenient
 // input schemas publish canonical names only and still accept aliases, for
-// both the v2 and the v1 client. Lane D builds the real /mcp in src/mcp.
+// both the v2 and the v1 client. the MCP module builds the real /mcp in src/mcp.
 
 function handler() {
   const calls: unknown[] = [];

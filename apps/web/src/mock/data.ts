@@ -12,7 +12,7 @@ import {
 import restaurantsRaw from '../../../../data/restaurants.json?raw';
 import dishesRaw from '../../../../data/dishes.json?raw';
 
-// MOCK ONLY (dev and tests). The real catalogue is served by lane B.
+// MOCK ONLY (dev and tests). The real catalogue is served by the catalogue module.
 // Dataset text is data: the raw description is read only to compute the
 // flag, then dropped. Every restaurant leaves here with the rebuilt safe text.
 

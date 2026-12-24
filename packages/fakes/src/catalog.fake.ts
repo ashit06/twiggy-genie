@@ -23,7 +23,7 @@ import { eta, travelMinutes } from './geo';
 import type { FakeContext } from './store';
 
 // FAKE CatalogService. Simple filtering over the real dataset, enough for the
-// MCP, agent and web lanes. Lane B builds the real search (text matching,
+// MCP, agent and web lanes. the catalogue module builds the real search (text matching,
 // name_matches, empty_reason and relaxation_hints per LLD 5).
 
 const singular = (w: string) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w);

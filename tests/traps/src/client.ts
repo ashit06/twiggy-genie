@@ -1,4 +1,4 @@
-// Owner: lane G. Thin HTTP and MCP client used by the trap suite and the eval
+// Thin HTTP and MCP client used by the trap suite and the eval
 // runner. It talks to the app the way an outside tester does: POST
 // /api/eval/token for a token, then a real MCP client (v2 or v1 SDK) on /mcp.
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';

@@ -1,4 +1,4 @@
-// Orders (LLD 6), owner lane C: OrderService on Postgres, statusAt, the
+// Orders (LLD 6), owner the orders module: OrderService on Postgres, statusAt, the
 // one-second ticker and the in-process event bus.
 export { createOrderService, PostgresOrderService } from './service';
 export type { OrderCatalog, OrderGuardrails, OrderProfileSource, OrderServiceDeps } from './service';

@@ -17,12 +17,12 @@ import { chatRoutes } from './routes/chat';
 import { groupRoutes } from './routes/group';
 import { mcpRoutes } from './mcp';
 
-// Every route module is mounted here once, so lanes never edit this file.
+// Every route module is mounted here once.
 // Each module owns the path prefixes listed below (LLD 4) and is mounted in
 // isolation: its middleware, even `use('*', ...)`, sees only its own paths.
 // A module route outside its prefixes is unreachable (404); a test in
-// app.test.ts fails if one is declared. New top-level paths go through the
-// integrator.
+// app.test.ts fails if one is declared. Add new top-level
+// paths here.
 
 export const ROUTE_MODULES = [
   { name: 'auth', base: '/api', prefixes: ['/api/auth', '/api/profile', '/api/tokens'], factory: authRoutes },
@@ -58,7 +58,7 @@ export function createApp(container: Container, opts: { log?: (line: string) => 
   const onError = internalErrorHandler(container.ids, opts.log);
 
   // One body cap for every route, in the shared error shape (no new error code:
-  // 400 VALIDATION_ERROR, as lane A's own 16 KiB cap answers).
+  // 400 VALIDATION_ERROR, as the auth module's own 16 KiB cap answers).
   app.use(
     '*',
     bodyLimit({

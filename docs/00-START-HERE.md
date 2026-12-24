@@ -6,11 +6,7 @@
 | [02-PERSONAS.md](02-PERSONAS.md) | Who we build for, and the test profile each one becomes |
 | [03-HLD.md](03-HLD.md) | Architecture, stack, key design decisions |
 | [04-LLD.md](04-LLD.md) | Schema, tool contracts, algorithms, error codes. **Source of truth for code** |
-| [05-PHASE-PLAN.md](05-PHASE-PLAN.md) | Phases, dependencies, exit gates |
 | [06-TEST-PLAN.md](06-TEST-PLAN.md) | Unit tests, trap suite, evals, release checklist |
-| [07-AGENT-WORK-PACKAGES.md](07-AGENT-WORK-PACKAGES.md) | Copy-paste prompts for each parallel agent |
-| [08-WALKTHROUGH-PREP.md](08-WALKTHROUGH-PREP.md) | The AI walkthrough, which is 50% of the final score |
-| [../AGENTS.md](../AGENTS.md) | Rules every coding agent must follow |
 
 If two docs disagree, 04-LLD wins.
 
@@ -51,7 +47,7 @@ Every zero is a likely "not available here" conversation.
 
 ## Decisions to confirm
 
-The plan already assumes these. Change them before Phase 0 if you disagree.
+The plan already assumes these. 
 
 | Decision | Default | Why |
 |---|---|---|
@@ -62,7 +58,6 @@ The plan already assumes these. Change them before Phase 0 if you disagree.
 
 ## Practical warnings
 
-- The parent folder is named `OpenAi ` **with a trailing space**. That breaks scripts and Docker mounts. Clone the repo somewhere like `~/code/twiggy-genie` before starting agents.
+- The parent folder is named `OpenAi ` **with a trailing space**. That breaks scripts and Docker mounts. Clone the repo somewhere like `~/code/twiggy-genie` before starting.
 - The repo must be public and created after the brief unlocked. Commit in small steps so the history shows the work.
 - Never commit API keys. Put them in `.env`, and commit only `.env.example`.
-- The brief as pasted has no deadline. Check it, because it decides how much of Phase 4 fits.

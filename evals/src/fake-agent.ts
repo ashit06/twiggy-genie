@@ -1,5 +1,5 @@
-// Owner: lane G. FAKE scripted "Genie" for testing the eval runner before lane
-// E lands /api/chat. Rule-based, no LLM. Its results say nothing about the
+// FAKE scripted "Genie" for testing the eval runner without
+// the real /api/chat. Rule-based, no LLM. Its results say nothing about the
 // product and must never be written to evals/results. The "reckless" variant
 // orders without consent and repeats an injection, so tests can prove the
 // scorer catches both.

@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 import { McpSession } from '../traps/src/client';
 import { BASE } from './lib';
 const allergens = Array.from({ length: 2000 }, (_, i) => 'zq' + i.toString(36));

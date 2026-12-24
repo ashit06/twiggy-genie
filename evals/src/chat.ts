@@ -1,6 +1,6 @@
-// Owner: lane G. HTTP client for POST /api/chat (NDJSON, LLD 8.5).
+// HTTP client for POST /api/chat (NDJSON, LLD 8.5).
 // The eval token is sent as a bearer token: the chat route must accept it
-// (see docs/handoffs/G.md). Retries happen on rate limits only, and are counted.
+//. Retries happen on rate limits only, and are counted.
 import { ChatStreamEventSchema, type ChatStreamEvent } from '@twiggy/contracts';
 import { HttpError, fetchEvalToken, joinUrl, type EvalProfile } from '@twiggy/traps';
 

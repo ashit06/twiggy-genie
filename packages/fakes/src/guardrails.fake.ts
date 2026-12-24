@@ -19,7 +19,7 @@ import {
 } from '@twiggy/contracts';
 
 // FAKE GuardrailService for parallel lanes. Follows LLD 7 closely enough for
-// a full order flow, but it is NOT the source of safety: lane A builds the
+// a full order flow, but it is NOT the source of safety: the auth module builds the
 // real one in packages/domain/src/guardrails, and the trap suite must use an
 // independent check.
 

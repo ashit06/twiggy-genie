@@ -1,4 +1,4 @@
-// Owner: lane G. Reads the raw dataset straight from data/*.json, with no
+// Reads the raw dataset straight from data/*.json, with no
 // help from @twiggy/db or the guardrails, so the trap suite and the eval
 // scorer judge the app against an independent copy of the facts.
 // Dataset text is data: descriptions are only compared, never interpreted.

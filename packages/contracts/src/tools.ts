@@ -17,7 +17,7 @@ import {
 import { WarningSchema } from './errors';
 
 // MCP tool contracts (LLD 5). Each tool has a canonical input object, an output
-// object and annotations. Lane D registers `toolInputSchema(name)` as the
+// object and annotations. the MCP module registers `toolInputSchema(name)` as the
 // inputSchema: it accepts lenient aliases but publishes canonical names only.
 
 const SpiceFilter = SpiceLevelSchema;

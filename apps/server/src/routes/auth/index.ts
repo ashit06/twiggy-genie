@@ -20,7 +20,7 @@ import { requireAuth, readCredential } from './middleware';
 import { clientIp, RATE_LIMITS, RateLimiter, sendRateLimited, TrustedDevices } from './rate-limit';
 import { clearSessionCookie, DEVICE_COOKIE, sameSiteOnly, setDeviceCookie, setSessionCookie } from './security';
 
-// Owner: lane A. Mounted at /api by app.ts. Routes (LLD 4):
+// Mounted at /api by app.ts. Routes (LLD 4):
 //   POST /auth/signup, /auth/login, /auth/logout; GET /auth/me
 //   GET, PUT /profile
 //   GET, POST, DELETE /tokens; DELETE /tokens/:id

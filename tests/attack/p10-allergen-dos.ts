@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 // Unauthenticated eval token with thousands of custom allergens, then time a search and /healthz concurrently.
 import { McpSession } from '../traps/src/client';
 import { BASE } from './lib';

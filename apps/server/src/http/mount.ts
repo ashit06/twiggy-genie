@@ -6,7 +6,7 @@ import type { AppEnv } from './types';
  *
  * `app.route('/api', module)` merges every module's middleware into one router:
  * a module's `use('*', ...)` would then run for every route mounted after it
- * (for example lane A's auth guard on the unauthenticated eval-token endpoint).
+ * (for example the auth module's auth guard on the unauthenticated eval-token endpoint).
  * Here each module keeps its own router, and the parent forwards a request to
  * it only when the path starts with one of `prefixes`.
  *

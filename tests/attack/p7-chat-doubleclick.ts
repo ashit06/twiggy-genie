@@ -1,4 +1,4 @@
-/* eslint-disable -- throwaway attack probes (phase3-attack.md), run with npx tsx */
+/* eslint-disable -- throwaway attack probes, run with npx tsx */
 // Double click on Confirm (two /api/chat/confirm in parallel) and double "yes" on a >2000 preview.
 import { fetchEvalToken } from '../traps/src/client';
 import { BASE } from './lib';

@@ -184,7 +184,7 @@ describe('requireAuth (Phase 0 version, on fake AuthService)', () => {
   });
 });
 
-describe('app-wide HTTP rules (integrator)', () => {
+describe('app-wide HTTP rules', () => {
   it('/.well-known/* gets a JSON 404, also when the web app is served', async () => {
     const dist = mkdtempSync(join(tmpdir(), 'twg-web-'));
     writeFileSync(join(dist, 'index.html'), '<!doctype html><title>spa</title>');
