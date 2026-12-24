@@ -18,11 +18,16 @@ export function createKeepAwake(baseUrl: string, opts: KeepAwakeOptions = {}): B
   const send = opts.fetch ?? fetch;
   const log = opts.log ?? ((m: string) => console.error(m));
   let timer: ReturnType<typeof setInterval> | null = null;
+  let confirmed = false;
   const ping = async () => {
     try {
       const res = await send(url, { signal: AbortSignal.timeout(30_000) });
       await res.body?.cancel();
       if (!res.ok) log(`[keep-awake] ping answered ${res.status}`);
+      else if (!confirmed) {
+        confirmed = true;
+        log('[keep-awake] first ping reached the public URL');
+      }
     } catch (error) {
       log(`[keep-awake] ping failed: ${error instanceof Error ? error.name : typeof error}`);
     }

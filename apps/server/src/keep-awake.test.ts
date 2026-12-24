@@ -14,7 +14,8 @@ it('requests the public /healthz on every interval, survives failures, and stops
   task.start();
   await vi.advanceTimersByTimeAsync(3000);
   expect(send.mock.calls.map((c) => c[0])).toEqual(Array(3).fill('https://genie.example/healthz'));
-  expect(log).toHaveBeenCalledTimes(1);
+  // One failure, then the first success; later successes stay quiet.
+  expect(log.mock.calls.map((c) => c[0])).toEqual(['[keep-awake] ping failed: TypeError', '[keep-awake] first ping reached the public URL']);
   await task.stop();
   await vi.advanceTimersByTimeAsync(5000);
   expect(send).toHaveBeenCalledTimes(3);
