@@ -147,7 +147,7 @@ export function ChatPage() {
                   positions={positions}
                   cart={cart}
                   busy={state.busy}
-                  onConfirm={(id) => void confirm(id)}
+                  onConfirm={(id, stage) => void confirm(id, stage)}
                   onChange={() => setFocusSignal((n) => n + 1)}
                   onRetry={retry}
                   onCancelOrder={(id) => void send(`Cancel order ${id}`, 'chip')}
@@ -227,7 +227,7 @@ function MessageView({
   positions: Map<string, 'active' | 'superseded' | 'ordered'>;
   cart: Cart | null;
   busy: boolean;
-  onConfirm: (id: string) => void;
+  onConfirm: (id: string, stage: 'first' | 'second') => void;
   onChange: () => void;
   onRetry: (assistantId: string) => void;
   onCancelOrder: (orderId: string) => void;

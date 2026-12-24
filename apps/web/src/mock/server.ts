@@ -290,7 +290,7 @@ export class MockServer {
     if (method === 'POST' && path === '/api/chat/confirm') {
       const parsed = ChatConfirmRequestSchema.safeParse(body);
       if (!parsed.success) return this.validation('conversation_id and confirmation_id are required.');
-      return this.stream((w) => this.genie.confirm(w, userId, parsed.data.conversation_id, parsed.data.confirmation_id));
+      return this.stream((w) => this.genie.confirm(w, userId, parsed.data.conversation_id, parsed.data.confirmation_id, parsed.data.stage));
     }
 
     return this.error('NOT_FOUND', `No route for ${method} ${path}.`);

@@ -148,6 +148,12 @@ export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 export const ChatConfirmRequestSchema = z.object({
   conversation_id: z.string(),
   confirmation_id: z.string(),
+  /**
+   * Which card the button belongs to. Both cards of an order above the
+   * high-value limit carry the same confirmation_id, so a click on the first
+   * card can never count as consent to the second. Omitted means 'first'.
+   */
+  stage: z.enum(['first', 'second']).default('first'),
 });
 export type ChatConfirmRequest = z.infer<typeof ChatConfirmRequestSchema>;
 

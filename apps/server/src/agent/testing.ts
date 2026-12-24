@@ -139,8 +139,8 @@ export async function post(app: Hono<AppEnv>, path: string, cookie: string, body
 export const chat = (app: Hono<AppEnv>, cookie: string, message: string, conversationId?: string) =>
   post(app, '/api/chat', cookie, conversationId ? { message, conversation_id: conversationId } : { message });
 
-export const confirm = (app: Hono<AppEnv>, cookie: string, conversationId: string, confirmationId: string) =>
-  post(app, '/api/chat/confirm', cookie, { conversation_id: conversationId, confirmation_id: confirmationId });
+export const confirm = (app: Hono<AppEnv>, cookie: string, conversationId: string, confirmationId: string, stage?: 'first' | 'second') =>
+  post(app, '/api/chat/confirm', cookie, { conversation_id: conversationId, confirmation_id: confirmationId, ...(stage ? { stage } : {}) });
 
 export function eventsOf<T extends ChatStreamEvent['type']>(r: TurnResult, type: T): Extract<ChatStreamEvent, { type: T }>[] {
   return r.events.filter((e): e is Extract<ChatStreamEvent, { type: T }> => e.type === type);

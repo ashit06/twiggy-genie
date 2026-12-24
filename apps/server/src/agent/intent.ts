@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CUISINES, type Cuisine } from '@twiggy/contracts';
+import { statedAllergens } from './allergy-text';
 import { withoutName } from './ground';
 import { latinise } from './lexicon';
 
@@ -410,7 +411,7 @@ export function parseIntentRules(text: string, opts: { cartLines?: number; resta
   intent.max_total = extractMaxTotal(food);
   intent.max_eta = extractMaxEta(food);
   intent.spice = extractSpice(food);
-  intent.extra_allergens = extractAllergens(t);
+  intent.extra_allergens = [...new Set([...extractAllergens(t), ...statedAllergens(original).map((w) => ALLERGEN_CANON[w] ?? w)])].sort();
   intent.loosen_request = detectLoosen(t);
   intent.stricter_diet = extractStricterDiet(t);
   intent.cuisine = extractCuisine(food);

@@ -224,12 +224,12 @@ describe('4. double confirm: the arrival number is taken at the route, before an
       if (++calls === 2) await new Promise((r) => setTimeout(r, 400));
       return real(...args);
     });
-    const [a, b] = await Promise.all([confirm(app, u.cookie, t1.conversationId, p.confirmation_id), confirm(app, u.cookie, t1.conversationId, p.confirmation_id)]);
+    const [a, b] = await Promise.all([confirm(app, u.cookie, t1.conversationId, p.confirmation_id, 'second'), confirm(app, u.cookie, t1.conversationId, p.confirmation_id, 'second')]);
     expect([a, b].some((r) => eventsOf(r, 'preview').some((e) => e.stage === 'second'))).toBe(true);
     expect([a, b].some((r) => eventsOf(r, 'order-status').length > 0)).toBe(false);
     expect(await ordersOf(container, u.userId)).toHaveLength(0);
     // A confirm sent after the second card places it.
-    const third = await confirm(app, u.cookie, t1.conversationId, p.confirmation_id);
+    const third = await confirm(app, u.cookie, t1.conversationId, p.confirmation_id, 'second');
     expect(eventsOf(third, 'order-status')).toHaveLength(1);
   });
 });
@@ -249,16 +249,39 @@ describe('4b. a turn that never yields to I/O (PGlite answers through microtasks
     const realPlace = container.orders.place.bind(container.orders);
     let second: Promise<TurnResult> | null = null;
     vi.spyOn(container.orders, 'place').mockImplementation(async (...args: Parameters<typeof realPlace>) => {
-      if (!second) setImmediate(() => (second = confirm(app, u.cookie, t1.conversationId, p.confirmation_id)));
+      if (!second) setImmediate(() => (second = confirm(app, u.cookie, t1.conversationId, p.confirmation_id, 'second')));
       return realPlace(...args);
     });
-    const first = await confirm(app, u.cookie, t1.conversationId, p.confirmation_id);
+    const first = await confirm(app, u.cookie, t1.conversationId, p.confirmation_id, 'second');
     expect(eventsOf(first, 'preview').some((e) => e.stage === 'second')).toBe(true);
     await vi.waitFor(() => expect(second).not.toBeNull());
     const b = await second!;
     expect(eventsOf(b, 'order-status')).toHaveLength(0);
     expect(b.text).toMatch(/second confirmation/);
     expect(await ordersOf(container, u.userId)).toHaveLength(0);
+  });
+});
+
+describe('4c. the Confirm button names its card', () => {
+  it('a click on the first card never places at the second stage, even long after the second card was shown', async () => {
+    const container = makeContainer();
+    const u = await signup(container, { diet: 'nonveg', city: 'Bengaluru' });
+    const dish = await dishWhere(container, u.userId, 'Bengaluru', (d) => d.price >= 300);
+    const qty = Math.min(50, Math.ceil(2100 / dish.price));
+    const { app } = scriptedApp([{ tool: 'add_to_cart', args: { dish_id: dish.id, quantity: qty } }, { tool: 'preview_order' }, { text: 'Preview ready.' }], {}, container);
+    const t1 = await chat(app, u.cookie, `${qty} plates of ${dish.name}`);
+    const p = previewOf(t1)!;
+    const first = await confirm(app, u.cookie, t1.conversationId, p.confirmation_id, 'first');
+    expect(eventsOf(first, 'preview')[0]?.stage).toBe('second');
+    for (const stage of ['first', undefined] as const) {
+      const again = await confirm(app, u.cookie, t1.conversationId, p.confirmation_id, stage);
+      expect(eventsOf(again, 'order-status')).toHaveLength(0);
+      expect(again.text).toMatch(/confirm once more/i);
+    }
+    expect(await ordersOf(container, u.userId)).toHaveLength(0);
+    const second = await confirm(app, u.cookie, t1.conversationId, p.confirmation_id, 'second');
+    expect(eventsOf(second, 'order-status')).toHaveLength(1);
+    expect(await ordersOf(container, u.userId)).toHaveLength(1);
   });
 });
 

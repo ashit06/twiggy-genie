@@ -114,6 +114,8 @@ export interface TurnOptions {
    * the route, before any await (see Genie.arrivals). Taken here when absent.
    */
   arrival?: number;
+  /** Confirm button only: the card that was clicked. Omitted counts as the first card, never as consent to the second. */
+  stage?: 'first' | 'second';
 }
 
 type ModelToolResult = Record<string, unknown>;
@@ -453,14 +455,14 @@ export class Genie {
    */
   async confirm(user: TurnUser, conversationId: string, confirmationId: string, emit: Emit, opts: TurnOptions = {}): Promise<void> {
     const arrival = opts.arrival ?? this.takeArrival();
-    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'confirm', confirmationId }, arrival, undefined));
+    await this.locked(conversationId, () => this.run(user, conversationId, emit, { kind: 'confirm', confirmationId, stage: opts.stage ?? 'first' }, arrival, undefined));
   }
 
   private async run(
     user: TurnUser,
     conversationId: string,
     emit: Emit,
-    input: { kind: 'message'; text: string } | { kind: 'confirm'; confirmationId: string },
+    input: { kind: 'message'; text: string } | { kind: 'confirm'; confirmationId: string; stage: 'first' | 'second' },
     arrival: number,
     signal?: AbortSignal,
   ) {
@@ -480,7 +482,7 @@ export class Genie {
     await this.deps.store.addMessage(user.userId, conversationId, { id: this.deps.ids.id('msg'), role: 'user', parts: userParts });
     const turnNo = conversation.turns + 1;
     try {
-      if (input.kind === 'confirm') await this.confirmTurn(turn, input.confirmationId);
+      if (input.kind === 'confirm') await this.confirmTurn(turn, input.confirmationId, input.stage);
       else await this.messageTurn(turn, input.text, turnNo, history);
     } catch (error) {
       this.deps.log?.('turn failed', { error: error instanceof Error ? error.name : typeof error });
@@ -498,7 +500,7 @@ export class Genie {
 
   /* -------------------------------- consent -------------------------------- */
 
-  private async confirmTurn(turn: Turn, confirmationId: string) {
+  private async confirmTurn(turn: Turn, confirmationId: string, stage: 'first' | 'second') {
     const pending = turn.state.pending;
     if (!pending || pending.confirmationId !== confirmationId) {
       turn.emit({
@@ -509,6 +511,10 @@ export class Genie {
       });
       return;
     }
+    // Both cards carry the same id, so the button also says which card it is
+    // on: a click on the first card is never consent to the second, whatever
+    // the timing.
+    if (pending.stage === 'second' && stage !== 'second') return this.needsSecondConfirm(turn);
     await this.placePending(turn);
   }
 
@@ -541,6 +547,16 @@ export class Genie {
     return out;
   }
 
+  private needsSecondConfirm(turn: Turn): void {
+    turn.say(
+      t(
+        turn.state.language,
+        'This order is above ₹2,000, so it needs a second confirmation. Please check the second card and confirm once more to place it.',
+        'Ye order ₹2,000 se zyada ka hai, isliye doosra confirmation chahiye. Doosra card dekh kar ek aur baar confirm kijiye.',
+      ),
+    );
+  }
+
   private async placePending(turn: Turn) {
     const pending = turn.state.pending!;
     const lang = turn.state.language;
@@ -548,14 +564,7 @@ export class Genie {
     if (pending.stage === 'second' && shownAt !== undefined && turn.arrival <= shownAt) {
       // This consent was sent before the second card existed (a double click
       // or a repeated "yes"), so it cannot be consent to that card.
-      turn.say(
-        t(
-          lang,
-          'This order is above ₹2,000, so it needs a second confirmation. Please check the second card and confirm once more to place it.',
-          'Ye order ₹2,000 se zyada ka hai, isliye doosra confirmation chahiye. Doosra card dekh kar ek aur baar confirm kijiye.',
-        ),
-      );
-      return;
+      return this.needsSecondConfirm(turn);
     }
     // Second barrier: what the user said to avoid in this chat, against the
     // previewed dishes, right before placing (the user may have mentioned an

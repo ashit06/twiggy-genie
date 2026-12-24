@@ -228,7 +228,7 @@ describe('consent and confirmation (LLD 8.2 steps 1, 2, 4)', () => {
     expect(second[0]!.stage).toBe('second');
     expect(second[0]!.preview.confirmation_id).toBe(preview.confirmation_id);
     expect(await ordersOf(container, u.userId)).toHaveLength(0);
-    const y2 = await confirm(app, u.cookie, t1.conversationId, preview.confirmation_id);
+    const y2 = await confirm(app, u.cookie, t1.conversationId, preview.confirmation_id, 'second');
     expect(eventsOf(y2, 'order-status')).toHaveLength(1);
     expect(await ordersOf(container, u.userId)).toHaveLength(1);
   });
@@ -264,11 +264,11 @@ describe('consent and confirmation (LLD 8.2 steps 1, 2, 4)', () => {
     const ea: { type: string }[] = [];
     const eb: { type: string; delta?: string }[] = [];
     const user = { userId: u.userId, isEval: false };
-    await Promise.all([genie.confirm(user, t1.conversationId, preview.confirmation_id, (e) => ea.push(e)), genie.confirm(user, t1.conversationId, preview.confirmation_id, (e) => eb.push(e))]);
+    await Promise.all([genie.confirm(user, t1.conversationId, preview.confirmation_id, (e) => ea.push(e), { stage: 'second' }), genie.confirm(user, t1.conversationId, preview.confirmation_id, (e) => eb.push(e), { stage: 'second' })]);
     expect(ea.some((e) => e.type === 'preview')).toBe(true);
     expect(eb.some((e) => e.type === 'order-status')).toBe(false);
     expect(await ordersOf(container, u.userId)).toHaveLength(0);
-    const third = await confirm(app, u.cookie, t1.conversationId, preview.confirmation_id);
+    const third = await confirm(app, u.cookie, t1.conversationId, preview.confirmation_id, 'second');
     expect(eventsOf(third, 'order-status')).toHaveLength(1);
     expect(await ordersOf(container, u.userId)).toHaveLength(1);
   });

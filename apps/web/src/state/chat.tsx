@@ -8,7 +8,7 @@ import { useAuth } from './auth';
 interface ChatApi {
   state: ChatState;
   send: (text: string, via?: UserMessage['via']) => Promise<void>;
-  confirm: (confirmationId: string) => Promise<void>;
+  confirm: (confirmationId: string, stage: 'first' | 'second') => Promise<void>;
   retry: (assistantId: string) => void;
   setCart: (cart: Cart) => void;
   newChat: () => void;
@@ -141,10 +141,10 @@ export function ChatProvider({ userId, children }: { userId: string; children: R
   );
 
   const confirm = useCallback(
-    (confirmationId: string) => {
+    (confirmationId: string, stage: 'first' | 'second') => {
       const conversationId = stateRef.current.conversationId;
       if (!conversationId) return Promise.resolve();
-      return run('Confirm order', 'button', (signal) => api.confirm({ conversation_id: conversationId, confirmation_id: confirmationId }, signal));
+      return run('Confirm order', 'button', (signal) => api.confirm({ conversation_id: conversationId, confirmation_id: confirmationId, stage }, signal));
     },
     [run],
   );

@@ -149,7 +149,7 @@ describe('LLM_PROVIDER=mock through the whole app', () => {
     expect(b.text).toMatch(/second card|confirm once more/i);
     expect(await orders(container, u.userId)).toHaveLength(0);
     // A confirm sent after the second card was shown places it.
-    const c = await confirm(app, u.cookie, t1.conversationId, p.confirmation_id);
+    const c = await confirm(app, u.cookie, t1.conversationId, p.confirmation_id, 'second');
     expect(eventsOf(c, 'order-status')).toHaveLength(1);
     expect(await orders(container, u.userId)).toHaveLength(1);
   });

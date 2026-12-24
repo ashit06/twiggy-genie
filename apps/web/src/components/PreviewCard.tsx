@@ -32,7 +32,7 @@ export function PreviewCard({
   availability: PreviewAvailability;
   profile: Profile;
   busy: boolean;
-  onConfirm: (confirmationId: string) => void;
+  onConfirm: (confirmationId: string, stage: 'first' | 'second') => void;
   onChange: () => void;
 }) {
   const active = availability === 'active';
@@ -175,7 +175,7 @@ export function PreviewCard({
             type="button"
             className={`btn ${second ? 'btn-confirm-second' : 'btn-primary'}`}
             disabled={busy}
-            onClick={() => onConfirm(preview.confirmation_id)}
+            onClick={() => onConfirm(preview.confirmation_id, stage)}
           >
             <CheckIcon /> {second ? `Yes, place ${rupees(preview.total)} order` : `Confirm · ${rupees(preview.total)}`}
           </button>

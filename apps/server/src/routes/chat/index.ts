@@ -112,7 +112,7 @@ export function chatRoutes(container: Container, genie: Genie = createGenie(cont
     const user = { userId: auth.userId, isEval: auth.isEval };
     const arrival = arrivalOf(c);
     // No abort signal: once a confirm starts, placing the order is never interrupted by a disconnect.
-    return streamTurn((emit) => genie.confirm(user, conversation.id, parsed.data.confirmation_id, emit, { arrival }), conversation.id);
+    return streamTurn((emit) => genie.confirm(user, conversation.id, parsed.data.confirmation_id, emit, { arrival, stage: parsed.data.stage }), conversation.id);
   });
 
   return app;

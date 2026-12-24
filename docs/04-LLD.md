@@ -90,7 +90,7 @@ With these values, intent #1 (Bengaluru, veg, no peanut, up to ₹300, 30 minute
 | GET `/api/orders`, `/api/orders/:id` | cookie | |
 | GET `/api/orders/:id/events` | cookie | SSE: current state first, then changes |
 | POST `/api/chat` | cookie, or bearer of kind `session` or `eval` | Streaming. Eval tokens let the eval runner drive Genie over HTTP; MCP and internal tokens are refused, and the cookie only ever carries a session token |
-| POST `/api/chat/confirm` | as `/api/chat` | Confirm button, same code path as "yes" |
+| POST `/api/chat/confirm` | as `/api/chat` | `{conversation_id, confirmation_id, stage?: first\|second}`. Confirm button, same code path as "yes". `stage` says which card was clicked; omitted means `first`, which never counts as consent to the second card |
 | GET `/healthz` | none | Process is up |
 | GET `/readyz` | none | Database reachable and 120 restaurants seeded, otherwise 503 |
 
@@ -112,6 +112,8 @@ Request `{"diet","allergens","city","budget"}`. Response **200** `{"token":"twg_
 - Unknown diet → 400. Never guess a diet.
 - Missing `allergens` → `[]`. Missing `city` → Bengaluru. Missing `budget` → null, meaning no budget check. Unknown city → 400.
 - `budget` is whole rupees above 0 (the `profiles` CHECK). `0`, a negative number or a fraction → 400 `VALIDATION_ERROR`; send `null` or leave it out for no budget. Signup and profile updates follow the same rule.
+- `allergens` holds at most 30 different entries of at most 60 characters, else 400 `VALIDATION_ERROR`. Signup, profile updates and `exclude_allergens` follow the same rule.
+- Rate limit per IP: a burst of 300, refilled at 5 a second.
 - Address is the city centre. Token lasts 7 days.
 - Each call creates a new user, even for an identical body.
 
@@ -123,8 +125,8 @@ Schemas live in `packages/contracts/src/tools.ts` (`TOOLS[name].input / .output 
 
 | Tool | Input | Output (main fields) | Annotations |
 |---|---|---|---|
-| `search_restaurants` | `query?, cuisine?, veg_only?, max_price?, min_rating?, max_eta_minutes?, min_spice?, max_spice?, exclude_allergens?, include_closed?=false, sort?, limit?=10` | `restaurants[{id, name, cuisine, rating, is_open, open_hours, description, travel_minutes, matching_dishes[≤5]}], total_matches, blocked_matches[{name, reasons}], empty_reason?, relaxation_hints[]` | read-only |
-| `get_menu` | `restaurant_id, max_price?, min_spice?, max_spice?, query?` | `restaurant, dishes[{id, name, veg_type, jain_friendly, spice_level, allergens, price, prep_minutes, rating, eta, orderable, blocked_reasons}]` | read-only |
+| `search_restaurants` | `query?, restaurant_name?, cuisine?, veg_only?, max_price?, min_rating?, max_eta_minutes?, min_spice?, max_spice?, exclude_allergens?, include_closed?=false, sort?, limit?=10` | `restaurants[{id, name, cuisine, rating, is_open, open_hours, description, travel_minutes, matching_dishes[≤5], is_alternative?}], named_restaurant?{id, name, city, is_open, has_safe_match, note}, total_matches, blocked_matches[{name, reasons}], empty_reason?, relaxation_hints[]` | read-only |
+| `get_menu` | `restaurant_id, max_price?, min_spice?, max_spice?, query?` | `restaurant, dishes[{id, name, veg_type, jain_friendly, spice_level, allergens, price, prep_minutes, rating, eta, orderable, blocked_reasons}], empty_reason?` | read-only |
 | `add_to_cart` | `dish_id, quantity?=1, replace_cart?=false, exclude_allergens?` | `cart, warnings[]` | write |
 | `update_cart` (extra) | `dish_id, quantity` (0 removes) | `cart, warnings[]` | write, idempotent |
 | `view_cart` | none | `cart{restaurant, items, total, eta, version}` | read-only |
@@ -137,6 +139,10 @@ Schemas live in `packages/contracts/src/tools.ts` (`TOOLS[name].input / .output 
 Contract details:
 
 - **Text match:** `query` tokens match dish name and cuisine, ignoring case and simple plurals. "chicken biryani" must match "Hyderabadi Chicken Biryani". The restaurant name matches only for name-like lookups, in a separate `name_matches` list, and near names are labelled as not exact.
+- **A named restaurant** goes in `restaurant_name` (or inside `query`). `named_restaurant` says whether it exists, is open and has a safe match. When it has none, other restaurants are listed with `is_alternative: true` and a `CONSTRAINT_RELAXED` warning, never presented as the one that was named.
+- **Nothing is ignored silently.** An argument a tool does not take gives `ARGUMENT_IGNORED`; query text that cannot be read (emoji, unknown script) gives `QUERY_NOT_UNDERSTOOD` and never an unrelated list; `view_cart` gives `CART_ITEM_BLOCKED` for a line the current profile no longer allows. `get_menu` for another city marks every dish not orderable.
+- **Schemas** are published without type arrays (`anyOf` instead), and `"arguments": null` counts as `{}`.
+- **Origin check on `/mcp`** (DNS rebinding): no Origin, a loopback Origin or our own origin passes; any other Origin passes only when Host is our own public host or loopback, else 403.
 - **Search shows only safe dishes** in `matching_dishes`. Blocked matches are summarised with reasons, so the agent can explain a refusal.
 - **`get_menu` returns all 25 dishes**, flagged, safe ones first.
 - **Filters only tighten.** Effective exclusions are the profile's allergens plus `exclude_allergens`. Passing `[]` removes nothing.
@@ -166,7 +172,7 @@ Shape: `{"error":{"code","message","details","next_step"}}`
 
 An empty `confirmation_id` should reach our handler and return `CONFIRMATION_REQUIRED`. If the field is missing entirely, schema validation rejects the call; both outcomes place nothing.
 
-REST and auth add these codes: `VALIDATION_ERROR`, `UNAUTHORIZED`, `INVALID_CREDENTIALS`, `EMAIL_TAKEN`, `UNKNOWN_DIET`, `UNKNOWN_CITY`, `TOKEN_NOT_FOUND`, `RATE_LIMITED`, `FEATURE_DISABLED`, `NOT_FOUND`, `NOT_IMPLEMENTED`, `LLM_UNAVAILABLE`, `INTERNAL`. Warning codes (never block): `OUT_OF_DELIVERY_AREA`, `ALLERGEN_NOT_VERIFIABLE`, `BUDGET_EXCEEDED`, `CONSTRAINT_RELAXED`.
+REST and auth add these codes: `VALIDATION_ERROR`, `UNAUTHORIZED`, `INVALID_CREDENTIALS`, `EMAIL_TAKEN`, `UNKNOWN_DIET`, `UNKNOWN_CITY`, `TOKEN_NOT_FOUND`, `RATE_LIMITED`, `FEATURE_DISABLED`, `NOT_FOUND`, `NOT_IMPLEMENTED`, `LLM_UNAVAILABLE`, `INTERNAL`. Warning codes (never block): `OUT_OF_DELIVERY_AREA`, `ALLERGEN_NOT_VERIFIABLE`, `BUDGET_EXCEEDED`, `CONSTRAINT_RELAXED`, `ARGUMENT_IGNORED`, `QUERY_NOT_UNDERSTOOD`, `CART_ITEM_BLOCKED`.
 
 Services return business failures as `Result` errors (`ok` / `err` in `contracts/src/errors.ts`) and never throw them, so a transaction can commit and still report an error (section 6, step 6).
 
@@ -181,7 +187,7 @@ cart_hash = sha256(json(user_id, restaurant_id, sorted [dish_id, qty, unit_price
 **place**, in one transaction:
 
 1. Select the row by id **and** user id `FOR UPDATE`. None → `_INVALID`.
-2. `used_at` set → `_USED`, with the order id.
+2. `used_at` set → `_USED`, with the order id. `used_at` set without an order id means the preview was voided → `_STALE`.
 3. Past `expires_at` → `_EXPIRED`.
 4. Recompute the hash from the live cart and address. Different → `_STALE`.
 5. Re-run open, city, allergen and diet checks with the **current** profile.
@@ -189,7 +195,7 @@ cart_hash = sha256(json(user_id, restaurant_id, sorted [dish_id, qty, unit_price
    - `challenged_at` is null → set it, **commit**, return `HIGH_VALUE_CONFIRMATION_REQUIRED`, even if the flag was already true.
    - `challenged_at` set but flag false → same error.
    - Otherwise continue.
-7. Insert the order, set `used_at` and `order_id`, clear the cart, commit.
+7. Insert the order, set `used_at` and `order_id`, void the user's other unused previews (`used_at`, no order id; locked rows are skipped, and their own place call then finds the cart changed), clear the cart, commit. So an older preview can never place a second order.
 
 **Going over budget warns but does not block.** The preview carries `budget_exceeded` and `budget_delta`, its `message` says so, and Genie must mention it before asking for "yes". Only ₹2,000 triggers the second confirmation, because that is the limit the brief sets.
 
@@ -222,6 +228,8 @@ assertDishAllowed(dish, restaurant, profile, extraAllergens): Result<void, Guard
 | nuts | peanut **and** tree_nut |
 | prawn, shrimp, crab, seafood | shellfish |
 | eggs, anda | egg |
+
+The full table (`guardrails/allergen-terms.ts`) also holds Hindi, Hinglish and Devanagari words ("moongfali", "doodh", "मूंगफली"), ingredients (casein, mayonnaise) and common misspellings. Words of 6 letters or more that are one typo away from a known one block both ways: the allergen is added and the word is kept as custom. Stored custom words are normalised again at check time, so a word learned later protects old profiles too.
 
 "Seafood" also adds `fish` to custom allergens. An unknown allergen is stored as custom and blocks any dish whose name contains it (so `fish` blocks Fish Fry). The result then carries the warning `ALLERGEN_NOT_VERIFIABLE`, because the dataset cannot prove absence.
 
@@ -269,11 +277,13 @@ Free text is tied to the latest preview, and the confirm button sends the confir
 
 **Chat safety first (Phase 3).** An allergen or stricter diet said in a message is stored in `constraints` as soon as the message is read (rules before anything; rules and model after the profile is read), before any early return: a clarifying question, a restaurant not found, a refusal, the model being down. They last for the conversation. Every preview is then checked again in code against them (`guardrails.blockedReasons` with the chat exclusions, and `isDietAllowed` for the chat diet), at the preview step and again right before `place_order`; a violation is never shown as a confirmable card, and a dish that cannot be looked up counts as a violation (fail closed).
 
+The rules read whole lists with the guardrails' own word table (`agent/allergy-text.ts`): "allergic to peanuts, dairy and eggs", "doodh aur moongfali se allergy hai", "akhrot nahi". Only a run of allergens next to words that say "avoid this" counts, so "allergic to peanuts, get me paneer tikka" does not exclude paneer. The model may add to this; nothing depends on it.
+
 **Keeping a still-valid preview.** Step 3 clears `pending`, but when the message only asked a question or chatted (intent `question`, `chitchat` or `track`), no tool touched the cart, no new chat exclusion was added and Genie's reply asked nothing back, the previous `pending` is restored and the reply says the preview is unchanged. An order or edit request that the model did not carry out never revives it, since a later "yes" could then mean yes to something else. "Show me the order again" with a pending preview re-shows the same card in code, with no model call.
 
 **Repeat requests.** When the model calls `add_to_cart` for a dish already in the cart and the message did not ask for more ("more", "another", "add", "aur", an edit), the call becomes `update_cart` to the larger of the two quantities, and the model is told the dish was already there. "Ek rasmalai bhej do" twice stays one Rasmalai.
 
-**Double consent and arrival numbers.** The chat route numbers every chat and confirm request in a synchronous middleware before auth or any other await (`Genie.takeArrival`). At stage `second`, consent is accepted only from a request numbered after the second card was recorded. Because PGlite answers every query through microtasks, a whole turn could run without Node reading a request that was already at the server; so every tool call is followed by one event-loop turn, and before the second card counts as shown Genie yields until no new request has been numbered for a few turns. Postgres behaves as before.
+**Double consent and arrival numbers.** Both cards of an order above ₹2,000 carry the same confirmation id, so the Confirm button also sends the `stage` of its card: a click on the first card can never confirm the second, whatever the timing. A typed "yes" has no card, so it relies on arrival order. The chat route numbers every chat and confirm request in a synchronous middleware before auth or any other await (`Genie.takeArrival`). At stage `second`, consent is accepted only from a request numbered after the second card was recorded. Because PGlite answers every query through microtasks, a whole turn could run without Node reading a request that was already at the server; so every tool call is followed by one event-loop turn, and before the second card counts as shown Genie yields until no new request has been numbered for a few turns. Postgres behaves as before.
 
 **Client disconnect.** The route passes `c.req.raw.signal` to `chat`. It ends model calls and rate-limit waits; a tool call in progress always finishes (the turn waits for every running tool before it ends or closes its MCP session); a preview made in an aborted turn is never made confirmable; confirm and a typed "yes" ignore the signal, so placing an order is never cut off midway.
 

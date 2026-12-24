@@ -16,7 +16,9 @@ services:
     name: twiggy-genie
     runtime: docker
     plan: 0.5c-512mb
-    region: singapore
+    # Same region as the Neon database (us-east-2, Ohio): one tool call makes
+    # several queries, so distance to the database costs more than distance to the user.
+    region: ohio
     dockerfilePath: ./Dockerfile
     dockerContext: .
     numInstances: 1
@@ -24,7 +26,7 @@ services:
     autoDeployTrigger: checksPass
     preDeployCommand: node /app/apps/server/dist/release/migrate.js && node /app/apps/server/dist/release/seed.js
     envVars:
-      # Neon connection string, e.g. postgresql://user:pass@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+      # Neon connection string, e.g. postgresql://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require
       - key: DATABASE_URL
         sync: false
       # The public https URL of this service, used in links shown to users.
@@ -46,4 +48,7 @@ services:
       - key: LLM_FALLBACK_MODEL
         sync: false
       - key: LLM_FALLBACK_API_KEY
+        sync: false
+      # Requests per minute per model; set just under the provider's limit (free Gemini: 14).
+      - key: LLM_MAX_RPM
         sync: false

@@ -200,7 +200,7 @@ export class MockGenie {
     await w.emit({ type: 'done', conversation_id: cid, message_id: mid });
   }
 
-  async confirm(w: EventWriter, userId: string, conversationId: string, confirmationId: string): Promise<void> {
+  async confirm(w: EventWriter, userId: string, conversationId: string, confirmationId: string, stage: 'first' | 'second'): Promise<void> {
     const [cid, conv] = this.conversation(userId, conversationId);
     const mid = newId('msg_');
     await w.emit({ type: 'start', conversation_id: cid, message_id: mid });
@@ -211,6 +211,8 @@ export class MockGenie {
         message: 'That preview is out of date, so nothing was ordered. Ask me for a fresh preview.',
         retryable: false,
       });
+    } else if (conv.pending.stage === 'second' && stage !== 'second') {
+      await w.say('This order is above ₹2,000, so it needs a second confirmation. Please check the second card and confirm once more to place it.');
     } else {
       await this.place(w, userId, conv);
     }

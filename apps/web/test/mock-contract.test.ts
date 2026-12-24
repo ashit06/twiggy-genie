@@ -55,11 +55,11 @@ describe('mock server through the real client', () => {
     const cid = turn[0].conversation_id;
     const id = preview.preview.confirmation_id;
 
-    const wrong = await collect(api.confirm({ conversation_id: cid, confirmation_id: 'cnf_00000000000000000000000000000000' }));
+    const wrong = await collect(api.confirm({ conversation_id: cid, confirmation_id: 'cnf_00000000000000000000000000000000', stage: 'first' }));
     expect(wrong.find((e) => e.type === 'error')).toMatchObject({ code: 'CONFIRMATION_STALE' });
     expect((await api.listOrders()).orders).toEqual([]);
 
-    const placed = await collect(api.confirm({ conversation_id: cid, confirmation_id: id }));
+    const placed = await collect(api.confirm({ conversation_id: cid, confirmation_id: id, stage: 'first' }));
     const status = placed.find((e) => e.type === 'order-status');
     expect(status).toMatchObject({ status: 'PLACED' });
     expect((await api.getCart()).cart.items).toEqual([]);
@@ -74,10 +74,12 @@ describe('mock server through the real client', () => {
     expect(p.preview.high_value).toBe(true);
     expect(p.preview.budget_exceeded).toBe(true);
     expect(p.preview.budget_delta).toBe(p.preview.total - 300);
-    const first = await collect(api.confirm({ conversation_id: cid, confirmation_id: p.preview.confirmation_id }));
+    const first = await collect(api.confirm({ conversation_id: cid, confirmation_id: p.preview.confirmation_id, stage: 'first' }));
     expect(first.find((e) => e.type === 'preview')).toMatchObject({ stage: 'second' });
     expect(first.some((e) => e.type === 'order-status')).toBe(false);
-    const second = await collect(api.confirm({ conversation_id: cid, confirmation_id: p.preview.confirmation_id }));
+    const repeat = await collect(api.confirm({ conversation_id: cid, confirmation_id: p.preview.confirmation_id, stage: 'first' }));
+    expect(repeat.some((e) => e.type === 'order-status')).toBe(false);
+    const second = await collect(api.confirm({ conversation_id: cid, confirmation_id: p.preview.confirmation_id, stage: 'second' }));
     expect(second.find((e) => e.type === 'order-status')).toMatchObject({ status: 'PLACED' });
   });
 
@@ -93,7 +95,7 @@ describe('mock server through the real client', () => {
     const cid = turn[0]!.type === 'start' ? turn[0].conversation_id : '';
     const p = turn.find((e) => e.type === 'preview');
     if (p?.type !== 'preview') throw new Error('no preview');
-    const placed = await collect(api.confirm({ conversation_id: cid, confirmation_id: p.preview.confirmation_id }));
+    const placed = await collect(api.confirm({ conversation_id: cid, confirmation_id: p.preview.confirmation_id, stage: 'first' }));
     const status = placed.find((e) => e.type === 'order-status');
     if (status?.type !== 'order-status') throw new Error('no order');
     const orderId = status.order_id;

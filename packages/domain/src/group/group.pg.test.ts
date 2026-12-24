@@ -195,7 +195,10 @@ describe('membership under concurrency (real Postgres)', () => {
   it('leave racing place: the guest\'s dishes are either in the order with the guest still in, or out of both', async () => {
     const seen = new Set<string>();
     const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    for (let round = 0; round < 6; round++) {
+    // At least six rounds, then on (with a growing head start for one side)
+    // until both outcomes were seen. Which side wins depends on the machine;
+    // the safety checks below must hold in every round.
+    for (let round = 0; round < 6 || (seen.size < 2 && round < 40); round++) {
       const { host, code: c } = await s.hostWithGroup('nonveg');
       const guest = await s.user('nonveg');
       unwrap(await s.groups.join(guest, { code: c }));
