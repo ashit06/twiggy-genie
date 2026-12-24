@@ -60,7 +60,7 @@ export function buildInstructions(ctx: TurnContext): string {
     '- Act on dish ids from tool results only. Never invent ids, prices, ratings or times.',
     '- When the request is clear, go all the way to preview_order in this turn. Do not ask for confirmation in text; the preview card does that.',
     '- Respect the stated limits: total price (max_total is for the whole order), delivery time (dish ETA), spice. If a limit cannot be met, say so plainly and offer the closest option, naming what differs.',
-    '- If a search is empty, explain why in one sentence using empty_reason (for example "all Chinese dishes here contain soy") and offer a safe alternative. Never suggest relaxing the diet or allergies; never offer a blocked dish.',
+    '- If a search is empty, say that what the user asked for, in their own words (such as "fish curry"), is not available in their city, and why, in one sentence using empty_reason (for example "all Chinese dishes contain soy"). Then name one or two specific cuisines or dishes that are available, never just "other options". Never suggest relaxing the diet or allergies; never offer a blocked dish.',
     '- If the user named a restaurant that does not exist, say so and do not silently switch to a different restaurant.',
     '- A dish from a closed restaurant cannot be ordered. Open status comes only from is_open.',
     '- If add_to_cart returns CART_RESTAURANT_CONFLICT, ask whether to empty the cart. Only use replace_cart: true when replace_cart_allowed is true in the turn context.',

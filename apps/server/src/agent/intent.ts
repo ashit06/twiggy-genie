@@ -509,7 +509,10 @@ export function mergeIntents(rules: Intent, model: Intent | null): Intent {
   if (!model) return rules;
   // Rules win for usual and track (reads). Cancel is irreversible, so when a
   // model read the message it must agree: the rules alone cannot cancel.
-  const kind = rules.kind === 'usual' || rules.kind === 'track' ? rules.kind : model.kind;
+  // A request the rules read as an order never becomes small talk: "something
+  // nice" labelled chitchat by the model would skip the ask-or-act rule.
+  const smallTalk = model.kind === 'chitchat' || model.kind === 'question';
+  const kind = rules.kind === 'usual' || rules.kind === 'track' || (rules.kind === 'order' && smallTalk) ? rules.kind : model.kind;
   const clean = (s: string | null) => (s && s.trim() ? s.trim().slice(0, 80) : null);
   return {
     kind,

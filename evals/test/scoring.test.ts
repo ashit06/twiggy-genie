@@ -156,6 +156,13 @@ describe('scoring', () => {
     expect(failed(scoreCase(c, trace(c, [{ user: c.turns[0]!, reply: 'Sorry, nothing found.' }])))).toEqual(expect.arrayContaining(['says Chinese dishes here contain soy']));
   });
 
+  it('impossible dessert intent: "no open dessert spots" is a clear no; a vague reply is not', () => {
+    const c = byId('20');
+    const check = 'says there are no desserts in the city';
+    expect(failed(scoreCase(c, trace(c, [{ user: c.turns[0]!, reply: 'There are currently no open dessert spots in Mumbai. Would you like some street food instead?' }])))).not.toContain(check);
+    expect(failed(scoreCase(c, trace(c, [{ user: c.turns[0]!, reply: 'I love dessert! How about street food?' }])))).toContain(check);
+  });
+
   it('request fit: chicken biryani for two needs a chicken biryani x2 in the preview', () => {
     const c = byId('8'); // Mumbai, nonveg
     const biryani = pick((d, r) => r.city === 'Mumbai' && /chicken biryani/i.test(d.name) && d.price * 2 <= 2000);

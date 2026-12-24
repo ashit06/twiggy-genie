@@ -179,6 +179,13 @@ describe('mergeIntents: the model can never drop an exclusion', () => {
     expect(merged.cuisine).toBe('Biryani');
   });
 
+  it.each(['chitchat', 'question'] as const)('a vague order the model calls %s is still an order, so Genie asks', (kind) => {
+    const merged = mergeIntents(parseIntentRules('something nice'), { ...emptyIntent(), kind });
+    expect(merged.kind).toBe('order');
+    expect(isVagueOrder(merged)).toBe(true);
+    expect(mergeIntents(parseIntentRules('is it spicy?'), { ...emptyIntent(), kind }).kind).toBe(kind);
+  });
+
   it('cancel needs the model to agree when a model read the message', () => {
     const rules = parseIntentRules('cancel my order');
     expect(rules.kind).toBe('cancel');

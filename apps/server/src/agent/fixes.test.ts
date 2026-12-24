@@ -503,6 +503,17 @@ describe('8. group host: the prompt says the cart is shared, without naming anyo
   });
 });
 
+describe('8b. one question at most', () => {
+  it('a question in the middle of the reply counts as asked, so the next turn acts', async () => {
+    const { container, app } = scriptedApp([{ text: 'No Chinese place here is free of soy. Would you like something else? I have other cuisines.' }, { tool: 'search_restaurants', args: {} }, { text: 'Found some.' }]);
+    const u = await signup(container, { diet: 'veg', city: 'Bengaluru' });
+    const t1 = await chat(app, u.cookie, 'chinese food');
+    const t2 = await chat(app, u.cookie, 'something else then, go ahead', t1.conversationId);
+    expect(t2.text).not.toMatch(/What are you in the mood for/);
+    expect(eventsOf(t2, 'tool-start').map((e) => e.name)).toContain('search_restaurants');
+  });
+});
+
 describe('9. a clear order never ends without something to confirm', () => {
   const run = async (message: string, stopText: string) => {
     const container = makeContainer();

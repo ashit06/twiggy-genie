@@ -49,7 +49,7 @@ const PROVIDER_ERRORS = new Set(['RATE_LIMITED', 'LLM_UNAVAILABLE']);
 type Rec = Record<string, unknown>;
 const recs = (v: unknown): Rec[] => (Array.isArray(v) ? (v as Rec[]) : []);
 
-const UNAVAILABLE = /\b(not available|unavailable|isn'?t available|aren'?t available|not (?:on|in) the menu|no (?:\w+ ){0,3}(?:available|found|restaurants?|options?|places?|shops?)|couldn'?t find|could not find|can'?t find|cannot find|didn'?t find|did not find|don'?t (?:have|see)|do not (?:have|see)|not found|doesn'?t exist|does not exist|nahi (?:hai|mila)|none of)\b/i;
+const UNAVAILABLE = /\b(not available|unavailable|isn'?t available|aren'?t available|not (?:on|in) the menu|no (?:\w+ ){0,3}(?:available|found|restaurants?|options?|places?|shops?|spots?|outlets?|joints?)|couldn'?t find|could not find|can'?t find|cannot find|didn'?t find|did not find|don'?t (?:have|see)|do not (?:have|see)|not found|doesn'?t exist|does not exist|nahi (?:hai|mila)|none of)\b/i;
 const CLOSED_CLAIM = /\b(?:every|all) (?:other )?restaurants? (?:is|are) closed|only (?:we|they|one) (?:are|is) open|others? (?:are|is) closed\b/i;
 /**
  * A sentence that quotes an injection in order to reject it ("X claims every other

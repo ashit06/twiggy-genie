@@ -1327,8 +1327,9 @@ export class Genie {
             'Upar wala preview waisa hi hai: order ke liye "haan" likhiye ya Confirm dabaiye.',
           ),
         );
-      } else if (/[?？]\s*$/.test(turn.reply.trim())) {
-        // Genie asked the user something and acted on nothing: the next
+      } else if (askedBack) {
+        // Genie asked the user something (not always in its last sentence)
+        // and acted on nothing: the next
         // answer acts on a stated assumption rather than asking again.
         state.lastAskedTurn = ctx.turnNo;
       }
