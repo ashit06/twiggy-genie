@@ -466,3 +466,27 @@ describe('rate limits', () => {
     expect((await post('/api/auth/signup', { email: 'bad', password: 'x', diet: 'veg' }, { 'x-forwarded-for': ip })).status).toBe(429);
   });
 });
+
+describe('allergen list caps on every entry (attack finding 4)', () => {
+  const many = Array.from({ length: 31 }, (_, i) => `zq${i}`);
+
+  it('signup refuses more than 30 allergens and an entry over 60 characters', async () => {
+    const tooMany = await post('/api/auth/signup', { email: email(), password: 'correct horse', diet: 'veg', allergens: many });
+    expect(tooMany.status).toBe(400);
+    expect(await errorCode(tooMany)).toBe('VALIDATION_ERROR');
+    const tooLong = await post('/api/auth/signup', { email: email(), password: 'correct horse', diet: 'veg', allergens: ['x'.repeat(61)] });
+    expect(tooLong.status).toBe(400);
+  });
+
+  it('PUT /api/profile refuses the same, keeps the old list, and dedupes a valid one', async () => {
+    const s = await signup({ allergens: ['peanut'] });
+    const put = (allergens: unknown) => post('/api/profile', { allergens }, withCookie(s.cookie), 'PUT');
+    const res = await put(many);
+    expect(res.status).toBe(400);
+    expect(await errorCode(res)).toBe('VALIDATION_ERROR');
+    const ok = await put(['Moongfali', 'moongfali ', 'doodh']);
+    expect(ok.status).toBe(200);
+    const body = (await ok.json()) as { profile: { allergens: string[]; custom_allergens: string[] } };
+    expect(body.profile).toMatchObject({ allergens: ['dairy', 'peanut'], custom_allergens: [] });
+  });
+});

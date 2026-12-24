@@ -13,7 +13,7 @@ import {
   type Warning,
 } from '@twiggy/contracts';
 import { isGroupProfile } from './group';
-import { nameMentions, normaliseAllergens, notVerifiable } from './normalise';
+import { normaliseAllergens, notVerifiable, prepareName, preparedMentions, prepareTerm } from './normalise';
 
 // The safety rules (LLD 7). Pure functions of trusted catalogue data and the
 // caller's profile. Cart, preview and place all call assertDishAllowed.
@@ -63,18 +63,57 @@ interface Conflicts {
   checkedCustom: string[];
 }
 
-/** Profile allergens plus the extra ones for this call. Extras only add ("filters only tighten"). */
-function conflicts(dish: Dish, profile: Profile, extraAllergens: readonly string[]): Conflicts {
+/** A caller's allergen exclusions, normalised once and reused for every dish. */
+export interface CompiledExclusions {
+  avoid: ReadonlySet<Allergen>;
+  checkedCustom: readonly string[];
+  terms: ReadonlyArray<{ term: string; forms: ReturnType<typeof prepareTerm> }>;
+}
+
+/**
+ * Profile allergens plus the extra ones for this call. Extras only add
+ * ("filters only tighten"). Stored values, the custom list included, are run
+ * through the normaliser again, so a synonym learned after a profile was saved
+ * ("moongfali" stored as custom before it was known) blocks at once, without
+ * a migration.
+ */
+export function compileExclusions(profile: Pick<Profile, 'allergens' | 'custom_allergens'>, extraAllergens: readonly string[] = []): CompiledExclusions {
   const extra = normaliseAllergens(extraAllergens);
-  // Profile values are stored normalised, but run them through again so a
-  // synonym that slipped into storage still blocks.
-  const fromProfile = normaliseAllergens([...profile.allergens]);
+  const fromProfile = normaliseAllergens([...profile.allergens, ...profile.custom_allergens]);
   const avoid = new Set<Allergen>([...profile.allergens, ...fromProfile.allergens, ...extra.allergens]);
-  const checkedCustom = [...new Set([...profile.custom_allergens, ...fromProfile.custom, ...extra.custom])].sort();
+  const checkedCustom = [...new Set([...fromProfile.custom, ...extra.custom])].sort();
+  return { avoid, checkedCustom, terms: checkedCustom.map((term) => ({ term, forms: prepareTerm(term) })) };
+}
+
+/**
+ * compileExclusions with a small cache: a search or a menu checks every dish
+ * against the same profile, so the normalising is done once per request, not
+ * once per dish. The key is the content (never object identity), so a changed
+ * profile can never reuse a stale entry.
+ */
+const CACHE_SIZE = 64;
+const cache = new Map<string, CompiledExclusions>();
+export function exclusionsFor(profile: Pick<Profile, 'allergens' | 'custom_allergens'>, extraAllergens: readonly string[] = []): CompiledExclusions {
+  const key = JSON.stringify([profile.allergens, profile.custom_allergens, extraAllergens]);
+  const hit = cache.get(key);
+  if (hit) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  const compiled = compileExclusions(profile, extraAllergens);
+  cache.set(key, compiled);
+  while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  return compiled;
+}
+
+function conflicts(dish: Dish, profile: Profile, extraAllergens: readonly string[]): Conflicts {
+  const ex = exclusionsFor(profile, extraAllergens);
+  const name = ex.terms.length ? prepareName(dish.name) : null;
   return {
-    allergens: dish.allergens.filter((a) => avoid.has(a)),
-    custom: checkedCustom.filter((c) => nameMentions(dish.name, c)),
-    checkedCustom,
+    allergens: dish.allergens.filter((a) => ex.avoid.has(a)),
+    custom: name ? ex.terms.filter((t) => preparedMentions(name, t.forms)).map((t) => t.term) : [],
+    checkedCustom: [...ex.checkedCustom],
   };
 }
 

@@ -11,11 +11,15 @@ import {
   type Result,
 } from '@twiggy/contracts';
 import { profiles, type Database } from '@twiggy/db';
-import { normaliseAllergens, normaliseCity, normaliseDiet } from '../guardrails';
+import { checkAllergenList, normaliseAllergens, normaliseCity, normaliseDiet } from '../guardrails';
+import { haversineKm } from '../catalog/geo';
 import { addressControlError, budgetError, cityCentreText, hasControlChars, isValidBudget, loadProfile, MAX_ADDRESS_LENGTH } from './repo';
 
 // ProfileService on Postgres (LLD 2, 4). The user id always comes from an
 // authenticated token; every query filters by it.
+
+/** How far a profile address may be from its city centre. Restaurants sit 1.3 to 12.1 km from it. */
+export const MAX_ADDRESS_KM_FROM_CENTRE = 40;
 
 const unknownUser = () => err('UNAUTHORIZED', 'Unknown user.');
 
@@ -45,6 +49,8 @@ export function createProfileService(deps: { db: Database; clock: Clock }): Prof
     if (input.allergens !== undefined && !Array.isArray(input.allergens)) {
       return err('VALIDATION_ERROR', 'allergens must be a list of strings.', { details: { field: 'allergens' } });
     }
+    const allergenList = input.allergens !== undefined ? checkAllergenList(input.allergens, 'allergens') : null;
+    if (allergenList && !allergenList.ok) return allergenList;
     const addressText = input.address_text?.trim();
     if (addressText !== undefined && addressText.length > MAX_ADDRESS_LENGTH) {
       return err('VALIDATION_ERROR', `address_text is longer than ${MAX_ADDRESS_LENGTH} characters.`, { details: { field: 'address_text' } });
@@ -62,7 +68,7 @@ export function createProfileService(deps: { db: Database; clock: Clock }): Prof
       const next: Profile = structuredClone(current);
       if (diet) next.diet = diet;
       if (input.allergens !== undefined) {
-        const n = normaliseAllergens(input.allergens.filter((a): a is string => typeof a === 'string'));
+        const n = normaliseAllergens(allergenList?.ok ? allergenList.value : []);
         next.allergens = n.allergens;
         next.custom_allergens = n.custom;
       }
@@ -75,6 +81,22 @@ export function createProfileService(deps: { db: Database; clock: Clock }): Prof
       if (addressText !== undefined) next.address.text = addressText || cityCentreText(next.address.city);
       if (input.lat !== undefined) next.address.lat = input.lat;
       if (input.lng !== undefined) next.address.lng = input.lng;
+      // Attack finding 9: the point must lie in the profile's city. Only
+      // checked when the caller sends coordinates; a city centre always passes.
+      if (input.lat !== undefined || input.lng !== undefined) {
+        const [clat, clng] = CITY_CENTRE[next.address.city];
+        const km = haversineKm({ lat: clat, lng: clng }, next.address);
+        if (km > MAX_ADDRESS_KM_FROM_CENTRE) {
+          return err(
+            'VALIDATION_ERROR',
+            `The coordinates are ${Math.round(km)} km from ${next.address.city} city centre; a delivery address must be within ${MAX_ADDRESS_KM_FROM_CENTRE} km of the profile's city.`,
+            {
+              details: { field: 'lat', city: next.address.city, km_from_centre: Math.round(km), max_km: MAX_ADDRESS_KM_FROM_CENTRE },
+              next_step: 'Send coordinates in the profile city, or change city as well.',
+            },
+          );
+        }
+      }
       const updatedAt = clock.now();
       next.updated_at = updatedAt.toISOString();
       await tx

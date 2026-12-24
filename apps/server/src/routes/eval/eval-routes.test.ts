@@ -140,6 +140,11 @@ describe('POST /api/eval/token (LLD 4.1)', () => {
     expect(tokens.size).toBe(50);
   });
 
+  it('sustains at least 300 tokens a minute from one IP after the burst', () => {
+    expect(RATE_LIMITS.evalToken.capacity).toBeGreaterThanOrEqual(300);
+    expect(RATE_LIMITS.evalToken.refillPerSecond * 60).toBeGreaterThanOrEqual(300);
+  });
+
   it('is rate limited per IP beyond the burst, with 429 and Retry-After', async () => {
     const ip = '198.51.100.99';
     // Spend the bucket with invalid bodies: they are counted but create nobody.
@@ -188,5 +193,22 @@ describe('prepareEvalBody', () => {
     expect(prepareEvalBody([1])).toEqual([1]);
     expect(prepareEvalBody({ diet: 'veg', budget: '' })).toEqual({ diet: 'veg', budget: null });
     expect(prepareEvalBody({ diet: 'veg', budget: '12abc' })).toEqual({ diet: 'veg', budget: '12abc' });
+  });
+});
+
+describe('eval token allergen caps (attack finding 4)', () => {
+  it('refuses 1,000 custom allergens (within the body cap) with a clear VALIDATION_ERROR', async () => {
+    const res = await evalToken({ diet: 'nonveg', allergens: Array.from({ length: 1000 }, (_, i) => `z${i}`) });
+    expect(res.status).toBe(400);
+    const body = ErrorBodySchema.parse(await res.json());
+    expect(body.error).toMatchObject({ code: 'VALIDATION_ERROR', details: { field: 'allergens', max_entries: 30 } });
+    expect(body.error.message).toMatch(/at most 30/);
+  });
+
+  it('accepts 30 entries and Hindi words that map to canonical allergens', async () => {
+    const thirty = Array.from({ length: 30 }, (_, i) => `zq${i}`);
+    expect((await evalToken({ diet: 'veg', allergens: thirty })).status).toBe(200);
+    const { profile } = await tokenProfile(await evalToken({ diet: 'veg', allergens: ['moongfali', 'doodh', 'gehun'] }));
+    expect(profile).toMatchObject({ allergens: ['dairy', 'gluten', 'peanut'], custom_allergens: [] });
   });
 });

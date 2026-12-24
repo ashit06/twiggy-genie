@@ -97,3 +97,23 @@ describe('ProfileService', () => {
     });
   });
 });
+
+describe('address coordinates must lie in the profile city (attack finding 9)', () => {
+  it('refuses Mumbai coordinates on a Bengaluru profile, keeps the old address', async () => {
+    const id = await newUser({ diet: 'veg', city: 'Bengaluru' });
+    const res = await profiles.update(id, { lat: 19.076, lng: 72.8777 });
+    expect(res).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR', details: { city: 'Bengaluru' } } });
+    expect(res.ok ? '' : res.error.message).toMatch(/km from Bengaluru city centre/);
+    expect(unwrap(await profiles.get(id)).address).toMatchObject({ lat: CITY_CENTRE.Bengaluru[0], lng: CITY_CENTRE.Bengaluru[1] });
+  });
+
+  it('accepts a point inside the city, every city centre, and a city change with its own coordinates', async () => {
+    const id = await newUser({ diet: 'veg', city: 'Bengaluru' });
+    expect((await profiles.update(id, { lat: 12.93, lng: 77.62 })).ok).toBe(true);
+    for (const city of Object.keys(CITY_CENTRE) as Array<keyof typeof CITY_CENTRE>) {
+      const [lat, lng] = CITY_CENTRE[city];
+      expect((await profiles.update(id, { city, lat, lng })).ok, city).toBe(true);
+    }
+    expect((await profiles.update(id, { city: 'Mumbai', lat: 19.076, lng: 72.8777 })).ok).toBe(true);
+  });
+});

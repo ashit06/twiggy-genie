@@ -33,7 +33,13 @@ export const RATE_LIMITS = {
    */
   loginDevice: { capacity: 10, refillPerSecond: 1 / 60 },
   signup: { capacity: 10, refillPerSecond: 1 / 30 },
-  evalToken: { capacity: 300, refillPerSecond: 1 },
+  /**
+   * 300 at once, then 300 a minute (5 a second) sustained: a judge running
+   * dozens of cases in parallel, or several full runs back to back, from one
+   * IP is never slowed, while a flood is capped. Each token's allergen list is
+   * capped too (30 entries), so a token can no longer make searches slow.
+   */
+  evalToken: { capacity: 300, refillPerSecond: 5 },
 } as const satisfies Record<string, RateLimitRule>;
 
 export type RateLimitDecision = { ok: true } | { ok: false; retryAfterSeconds: number };

@@ -26,6 +26,7 @@ import {
 } from '@twiggy/contracts';
 import { cartItems, carts, type Database, type DbExecutor, type Transaction } from '@twiggy/db';
 import { cartEta } from '../catalog/geo';
+import { checkAllergenList } from '../guardrails';
 
 // CartService (LLD 2, 5). One cart per user, one restaurant per cart.
 //
@@ -185,6 +186,37 @@ export function createCartService(deps: CartDeps): RealCartService {
     ];
   }
 
+  /**
+   * Lines the current profile no longer allows (an allergen or diet change
+   * after they were added). Shown on view_cart so a client is told before
+   * preview_order refuses them (attack finding 8). Closed restaurants and
+   * other cities have their own messages.
+   */
+  function blockedLineWarnings(cart: Cart, profile: Profile): Warning[] {
+    const r = cart.restaurant ? catalog.getRestaurant(cart.restaurant.id) : null;
+    if (!r) return [];
+    const out: Warning[] = [];
+    for (const item of cart.items) {
+      const dish = catalog.getDish(item.dish_id);
+      if (!dish) continue;
+      const g = guardrails.assertDishAllowed(dish, { ...r, is_open: true }, profile);
+      if (g.ok) continue;
+      out.push(
+        warning('CART_ITEM_BLOCKED', `${dish.name} (${dish.id}) is in the cart but no longer fits the profile: ${g.error.message} preview_order will refuse this cart.`, {
+          dish_id: dish.id,
+          code: g.error.code,
+          next_step: `Remove it with update_cart (dish_id ${dish.id}, quantity 0) and offer a safe dish instead.`,
+        }),
+      );
+    }
+    if (!r.is_open) {
+      out.push(
+        warning('CART_ITEM_BLOCKED', `${r.name} is closed right now; preview_order will refuse this cart.`, { restaurant_id: r.id, code: 'RESTAURANT_CLOSED' }),
+      );
+    }
+    return out;
+  }
+
   async function snapshot(tx: Transaction, cartId: string, profile: Profile): Promise<{ cart: Cart; warnings: Warning[] }> {
     const [row] = await tx.select().from(carts).where(eq(carts.id, cartId));
     const lines = await tx
@@ -324,14 +356,16 @@ export function createCartService(deps: CartDeps): RealCartService {
       if (!p.ok) return p;
       const { cart, lines } = await readCart(db, userId);
       const v = view(cart, lines, p.value);
-      return ok({ cart: v, warnings: cityWarnings(v, p.value) });
+      return ok({ cart: v, warnings: [...cityWarnings(v, p.value), ...blockedLineWarnings(v, p.value)] });
     },
 
-    add(userId: string, input: AddToCartInput) {
+    async add(userId: string, input: AddToCartInput) {
+      const extra = checkAllergenList(input.exclude_allergens, 'exclude_allergens');
+      if (!extra.ok) return extra;
       return mutate(userId, input.dish_id, input.quantity, {
         mode: 'add',
         replaceCart: input.replace_cart ?? false,
-        extra: input.exclude_allergens ?? [],
+        extra: extra.value,
       });
     },
 
