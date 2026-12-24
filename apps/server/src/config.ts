@@ -24,6 +24,8 @@ export interface AppConfig {
   /** 'real' (default): domain services on the database. 'fake': in-memory fakes for tests and UI work. */
   services: 'fake' | 'real';
   evalTokenEnabled: boolean;
+  /** Request our own public URL so a free host does not put the server to sleep. */
+  keepAwake: boolean;
   stageSeconds: StageSeconds;
   llm: LlmConfig;
   llmFallback: LlmConfig;
@@ -64,6 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: readonly 
     pgliteDir: str(env.PGLITE_DIR),
     services,
     evalTokenEnabled: env.EVAL_TOKEN_ENABLED !== 'false',
+    keepAwake: env.KEEP_AWAKE === 'true',
     stageSeconds: parseStageSeconds(env.SIM_STAGE_SECONDS),
     llm: { provider: str(env.LLM_PROVIDER), model: str(env.LLM_MODEL), apiKey: str(env.LLM_API_KEY) },
     llmFallback: {

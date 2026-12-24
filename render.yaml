@@ -6,8 +6,11 @@
 # - preDeployCommand runs migrate and seed in the built image before the new
 #   version takes traffic. Both are idempotent (tracked migrations, upsert by
 #   id). If either fails the deploy fails and the old version keeps serving.
-# - /readyz is the health check: it answers 200 only when the database is
-#   reachable and all 120 restaurants are seeded, and it keeps Neon warm.
+# - /healthz is the health check. It does not query the database, so Neon can
+#   suspend while nobody is ordering. The server loads the catalogue from the
+#   database before it listens, so a deploy without a working one still fails.
+#   /readyz (120 restaurants seeded) stays available for people and tests.
+# - On a free instance set KEEP_AWAKE=true and drop preDeployCommand.
 # - autoDeployTrigger checksPass: deploy only after GitHub Actions CI is green.
 #
 # Spec: https://render.com/docs/blueprint-spec
@@ -22,7 +25,7 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     numInstances: 1
-    healthCheckPath: /readyz
+    healthCheckPath: /healthz
     autoDeployTrigger: checksPass
     preDeployCommand: node /app/apps/server/dist/release/migrate.js && node /app/apps/server/dist/release/seed.js
     envVars:

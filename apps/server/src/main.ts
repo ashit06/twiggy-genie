@@ -5,6 +5,7 @@ import { createApp } from './app';
 import { loadConfig } from './config';
 import { createContainer } from './container';
 import { seedDemoAccount } from './demo-seed';
+import { createKeepAwake } from './keep-awake';
 
 // Entry point. `npm start` needs DATABASE_URL (migrate and seed beforehand with
 // db:migrate and db:seed). `--local` (npm run dev, npm run start:local) runs on
@@ -42,14 +43,15 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
   const mode = config.local ? 'local PGlite' : 'Postgres';
   console.log(`Twiggy Genie listening on http://localhost:${info.port} (${mode}, ${container.mode} services, pid ${process.pid})`);
 });
-for (const task of container.tasks) task.start();
+const tasks = config.keepAwake ? [...container.tasks, createKeepAwake(config.publicBaseUrl)] : container.tasks;
+for (const task of tasks) task.start();
 
 let stopping = false;
 async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
   console.log(`${signal} received, shutting down`);
-  for (const task of container.tasks) await task.stop();
+  for (const task of tasks) await task.stop();
   server.close();
   await db.close();
   process.exit(0);

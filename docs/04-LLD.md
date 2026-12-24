@@ -201,7 +201,7 @@ cart_hash = sha256(json(user_id, restaurant_id, sorted [dish_id, qty, unit_price
 
 Step 6 must commit its write, so return the error from the transaction; do not throw, or it rolls back.
 
-**Lifecycle:** `statusAt(order, now)` is a pure function of `placed_at`, `schedule` and `cancelled_at`. A one-second ticker emits changes to an in-process bus for SSE. Cancel locks the row and is allowed only while `statusAt` is PLACED or ACCEPTED.
+**Lifecycle:** `statusAt(order, now)` is a pure function of `placed_at`, `schedule` and `cancelled_at`. A one-second ticker emits changes to an in-process bus for SSE; after a minute with no active order it rests until the next one is placed (and looks once an hour). Cancel locks the row and is allowed only while `statusAt` is PLACED or ACCEPTED.
 
 ## 7. Guardrails
 

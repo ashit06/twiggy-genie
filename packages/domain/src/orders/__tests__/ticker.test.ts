@@ -106,6 +106,27 @@ describe('order ticker', () => {
     expect(seen).toHaveLength(2);
   });
 
+  it('rests when no order is active and wakes for a new one', async () => {
+    const db = await createTestDb({ seed: true });
+    try {
+      const c = makeCtx(db.db, ids);
+      const u = await c.user({ diet: 'veg' });
+      const seen = c.record(u);
+      const transactions = vi.spyOn(db.db, 'transaction');
+      const ticker = createOrderTicker({ db: db.db, clock: c.clock, ids, bus: c.bus, intervalMs: 5, restAfterTicks: 3 });
+      ticker.start();
+      await vi.waitFor(() => expect(transactions).toHaveBeenCalledTimes(3));
+      await new Promise((r) => setTimeout(r, 60));
+      expect(transactions).toHaveBeenCalledTimes(3);
+      await placeOne(c, u);
+      c.clock.advanceSeconds(46);
+      await vi.waitFor(() => expect(seen.map((e) => e.status)).toEqual(['PLACED', 'ACCEPTED']));
+      await ticker.stop();
+    } finally {
+      await db.close();
+    }
+  });
+
   it('reports a failed tick and keeps running', async () => {
     const gone = await createTestDb();
     await gone.close();

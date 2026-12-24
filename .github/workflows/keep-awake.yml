@@ -1,0 +1,17 @@
+name: Keep awake
+
+# Backup for KEEP_AWAKE in the server: a stopped free Render instance cannot
+# request itself, so this wakes it. GitHub may run schedules late.
+on:
+  schedule:
+    - cron: '4,14,24,34,44,54 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: curl -fsS --retry 5 --retry-all-errors --retry-delay 10 --max-time 40 https://twiggy-genie-sfdr.onrender.com/healthz

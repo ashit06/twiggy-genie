@@ -170,9 +170,9 @@ One always-on container plus Neon Postgres. [`render.yaml`](render.yaml) describ
 
 1. Create a Neon project and copy its connection string (`...?sslmode=require`).
 2. In Render, create a Blueprint from this repo. Fill in `DATABASE_URL`, `PUBLIC_BASE_URL` and the `LLM_*` variables when asked.
-3. Each deploy builds the [Dockerfile](Dockerfile), runs migrate and seed as the pre-deploy command, and switches traffic once `/readyz` answers 200 (database reachable and 120 restaurants seeded).
+3. Each deploy builds the [Dockerfile](Dockerfile), runs migrate and seed as the pre-deploy command, and switches traffic once `/healthz` answers 200. The server loads the catalogue before it listens, so it cannot go live without a working database.
 
-The instance type is paid so it never sleeps; free instances spin down when idle, and the tests that call the API dislike cold starts. Any other container host works the same way:
+`render.yaml` asks for a paid instance, which never sleeps. The live demo runs on a free one, which sleeps after 15 idle minutes, so it sets `KEEP_AWAKE=true`: the server requests its own `/healthz` every ten minutes, and [a scheduled workflow](.github/workflows/keep-awake.yml) wakes it if it ever stops. The order ticker rests when no order is active, so Neon can still suspend. Any other container host works the same way:
 
 ```bash
 docker build -t twiggy-genie .

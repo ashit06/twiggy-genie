@@ -13,9 +13,12 @@ interface Subscription {
 export class InProcessOrderEventBus implements OrderEventBus {
   private readonly subscriptions = new Set<Subscription>();
 
+  private readonly publishHooks = new Set<() => void>();
+
   constructor(private readonly onListenerError: (error: unknown) => void = logListenerError) {}
 
   publish(event: OrderStatusEvent): void {
+    for (const hook of this.publishHooks) hook();
     // Copy first: a listener may unsubscribe while we iterate.
     for (const s of [...this.subscriptions]) {
       if (s.userId !== event.user_id) continue;
@@ -34,6 +37,14 @@ export class InProcessOrderEventBus implements OrderEventBus {
     this.subscriptions.add(s);
     return () => {
       this.subscriptions.delete(s);
+    };
+  }
+
+  /** Called on every publish, for any user. The ticker uses it to wake up. Returns unsubscribe. */
+  onPublish(hook: () => void): () => void {
+    this.publishHooks.add(hook);
+    return () => {
+      this.publishHooks.delete(hook);
     };
   }
 

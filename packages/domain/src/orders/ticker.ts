@@ -1,13 +1,17 @@
 import { inArray, sql } from 'drizzle-orm';
 import { orderEvents, orders, type Database } from '@twiggy/db';
-import type { BackgroundTask, Clock, IdGenerator, OrderEventBus, OrderStatusEvent } from '@twiggy/contracts';
+import type { BackgroundTask, Clock, IdGenerator, OrderStatusEvent } from '@twiggy/contracts';
+import type { InProcessOrderEventBus } from './event-bus';
 import { syncEvents } from './rows';
 
 // One-second ticker (LLD 6). Each tick finds orders that are not yet DELIVERED
 // or CANCELLED, writes an order_events row for every status they have reached
 // and publishes one bus event per row it inserted. The unique (order_id,
 // status) key means a status is published once, even if place or cancel wrote
-// some rows first. Main.ts starts it after the server listens.
+// some rows first. After a minute with no active order it rests, so an idle
+// server lets a serverless Postgres suspend; the next published event (a new
+// order) wakes it, and it looks once an hour in case another process placed one.
+// Main.ts starts it after the server listens.
 
 export interface OrderTicker extends BackgroundTask {
   /** Run one tick now. Resolves to the number of events published. */
@@ -18,14 +22,23 @@ export interface OrderTickerDeps {
   db: Database;
   clock: Clock;
   ids: IdGenerator;
-  bus: OrderEventBus;
+  bus: InProcessOrderEventBus;
   intervalMs?: number;
+  /** Rest after this many ticks in a row without an active order. Default 60. */
+  restAfterTicks?: number;
+  /** While resting, look once every this many intervals. Default 3600. */
+  restTicks?: number;
   onError?: (error: unknown) => void;
 }
 
 export function createOrderTicker(deps: OrderTickerDeps): OrderTicker {
   const intervalMs = deps.intervalMs ?? 1000;
   const onError = deps.onError ?? ((e: unknown) => console.error('[orders] tick failed:', e instanceof Error ? e.message : e));
+  const restAfter = deps.restAfterTicks ?? 60;
+  const restTicks = deps.restTicks ?? 3600;
+  let emptyTicks = 0;
+  let skipped = 0;
+  let unhook: (() => void) | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let running: Promise<number> | null = null;
 
@@ -41,7 +54,11 @@ export function createOrderTicker(deps: OrderTickerDeps): OrderTicker {
           sql`NOT EXISTS (SELECT 1 FROM ${orderEvents} WHERE ${orderEvents.orderId} = ${orders.id} AND ${orderEvents.status} IN ('DELIVERED', 'CANCELLED'))`,
         )
         .for('update', { skipLocked: true });
-      if (!active.length) return [] as OrderStatusEvent[];
+      if (!active.length) {
+        emptyTicks++;
+        return [] as OrderStatusEvent[];
+      }
+      emptyTicks = 0;
       const known = await tx
         .select({ orderId: orderEvents.orderId, status: orderEvents.status })
         .from(orderEvents)
@@ -73,7 +90,12 @@ export function createOrderTicker(deps: OrderTickerDeps): OrderTicker {
     tick,
     start() {
       if (timer) return;
+      unhook = deps.bus.onPublish(() => {
+        emptyTicks = 0;
+      });
       timer = setInterval(() => {
+        if (emptyTicks >= restAfter && ++skipped < restTicks) return;
+        skipped = 0;
         tick().catch(onError);
       }, intervalMs);
       timer.unref?.();
@@ -81,6 +103,8 @@ export function createOrderTicker(deps: OrderTickerDeps): OrderTicker {
     async stop() {
       if (timer) clearInterval(timer);
       timer = null;
+      unhook?.();
+      unhook = null;
       // Let an in-flight tick finish before the caller closes the database.
       await running?.catch(() => undefined);
     },
