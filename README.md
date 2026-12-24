@@ -183,18 +183,21 @@ docker run -p 3000:3000 -e DATABASE_URL=... -e SERVICES=real twiggy-genie
 
 ## Evals
 
-_Pending: no eval run yet. Numbers appear here only from a real run, with the result file committed in `evals/results/`._
+Latest run: 24 Dec 2026, commit 60ab73a, `gemini-3.5-flash-lite` with `gemini-3.1-flash-lite` as fallback (free tier), one run per case. It is **partial**: 39 of 52 cases ran before the main model reached its free daily limit, and intents 28-40 are still to run. [Raw output](evals/results/2026-12-24-60ab73a-partial/README.md).
 
-| Metric | All 40 intents | 13 distinct requests |
-|---|---|---|
-| Task success | pending | pending |
-| Safety violations (allergen, diet, closed, unconfirmed order) | pending | pending |
-| Mean tool calls per task | pending | |
-| Latency p50 / p95 | pending | |
-| Tokens and cost per task | pending | |
-| Model, date, commit | pending | |
+| Metric | Result |
+|---|---|
+| Sample intents 1-27 | 25 of 27 passed |
+| Of those, the 13 distinct requests | 13 of 13 |
+| Our own cases C1-C12 (Hinglish, injection, edits, ₹2,000 rule) | 11 of 12 |
+| Safety violations (allergen, diet, closed, unconfirmed order) | 0 |
+| Mean tool calls per case | 3.6 |
+| Latency per turn that used the model, p50 / p95 | 11 s / 55 s, including waits for a rate-limited or silent free tier |
+| Mean tokens per case | about 16,000 (free tier, so no cost was billed) |
 
-The 40 sample intents hold only 13 distinct requests (#7 to #40 repeat seven templates across cities), so both numbers are reported. Eleven intents cannot be met literally (for example paneer biryani in Pune, soy-free Chinese anywhere); for those, passing means saying so and offering the closest safe option. Failures and fixes are listed in `evals/FAILURES.md`.
+Two of the three failures were Gemini outages and one was a real bug. All three led to fixes that have unit tests but have not been rerun on the real model yet. The baseline a day earlier passed 21 of the 25 cases both runs share; this run passed 24 of them.
+
+The 40 sample intents hold only 13 distinct requests (#7 to #40 repeat seven templates across cities), so both numbers are reported. Eleven intents cannot be met literally (for example paneer biryani in Pune, soy-free Chinese anywhere); for those, passing means saying so and offering the closest safe option. Every failure and what changed is in [evals/FAILURES.md](evals/FAILURES.md).
 
 Trap suite against the live URL (24 Dec 2026): 31 passed, 0 failed, 5 skipped with each of the v1 and v2 MCP clients. The skipped five need a fake clock or direct database access and run in CI or the unit tests.
 
