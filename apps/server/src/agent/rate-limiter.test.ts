@@ -56,3 +56,9 @@ describe('SlidingWindowLimiter', () => {
     expect(lim.waiting).toBe(0);
   });
 });
+
+it('grants a free slot even when the clock ticked past a no-wait deadline', async () => {
+  const limiter = new SlidingWindowLimiter(1);
+  await expect(limiter.acquire(Date.now() - 5)).resolves.toBeUndefined();
+  await expect(limiter.acquire(Date.now() - 5)).rejects.toThrow(/pacing/);
+});

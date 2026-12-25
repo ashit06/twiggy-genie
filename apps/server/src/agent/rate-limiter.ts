@@ -71,7 +71,9 @@ export class SlidingWindowLimiter {
     const now = this.timers.now();
     if (signal?.aborted) return Promise.reject(signal.reason);
     const at = this.estimate(now);
-    if (at > deadline) return Promise.reject(new PacingRefused(at - now));
+    // A slot that is free now is never refused: a caller with no time to wait
+    // passes `now` as its deadline, and the clock may have ticked since.
+    if (at > now && at > deadline) return Promise.reject(new PacingRefused(at - now));
     if (at <= now && this.queue.length === 0) {
       this.grants.push(now);
       return Promise.resolve();
