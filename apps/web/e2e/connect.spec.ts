@@ -25,6 +25,12 @@ test('connect your assistant: copy the URL, create a token shown once, revoke it
   await page.getByRole('button', { name: 'Copy configuration' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(plain);
 
+  // Claude Desktop: the snippet must be valid JSON in the form mcp-remote needs.
+  await page.getByRole('button', { name: 'Claude Desktop' }).click();
+  const desktop = JSON.parse((await page.locator('.snippet').textContent())!) as { mcpServers: { twiggy: { args: string[]; env: Record<string, string> } } };
+  expect(desktop.mcpServers.twiggy.args).toEqual(['-y', 'mcp-remote', `${baseURL}/mcp`, '--header', 'Authorization:${TWIGGY_AUTH}', '--no-oauth']);
+  expect(desktop.mcpServers.twiggy.env).toEqual({ TWIGGY_AUTH: `Bearer ${plain}` });
+
   // Shown once: a reload lists the token but never its value again.
   await page.reload();
   await expect(page.getByText('Claude on my laptop')).toBeVisible();

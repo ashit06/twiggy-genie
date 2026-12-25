@@ -24,7 +24,7 @@ import {
   type ViewCartOutput,
   type Warning,
 } from '@twiggy/contracts';
-import { cartItems, carts, type Database, type DbExecutor, type Transaction } from '@twiggy/db';
+import { cartItems, carts, type Database, type DbExecutor, groupCartShares, groupOrders, type Transaction } from '@twiggy/db';
 import { cartEta } from '../catalog/geo';
 import { checkAllergenList } from '../guardrails';
 
@@ -252,6 +252,31 @@ export function createCartService(deps: CartDeps): RealCartService {
     });
   }
 
+  /**
+   * An open group order stays with its restaurant: friends chose from that
+   * menu, and switching would drop their dishes. The caller holds the cart
+   * lock, which every writer of a group or its shares takes too, so a plain
+   * read is enough (and taking the group lock here would invert the lock order).
+   */
+  async function groupHold(tx: Transaction, userId: string, restaurant: Restaurant) {
+    const [group] = await tx
+      .select({ id: groupOrders.id, restaurantId: groupOrders.restaurantId, expiresAt: groupOrders.expiresAt })
+      .from(groupOrders)
+      .where(and(eq(groupOrders.hostUserId, userId), eq(groupOrders.status, 'open')))
+      .limit(1);
+    if (!group?.restaurantId || group.restaurantId === restaurant.id) return null;
+    if (group.expiresAt <= clock.now()) {
+      // The group is over and closes at its next touch; its shares must not claim the new dishes.
+      await tx.delete(groupCartShares).where(eq(groupCartShares.groupId, group.id));
+      return null;
+    }
+    const name = catalog.getRestaurant(group.restaurantId)?.name ?? group.restaurantId;
+    return err('CART_RESTAURANT_CONFLICT', `Your group order is with ${name}, so the cart cannot switch to ${restaurant.name}.`, {
+      details: { cart_restaurant: { id: group.restaurantId, name }, dish_restaurant: { id: restaurant.id, name: restaurant.name } },
+      next_step: `Offer a dish from ${name}. To switch restaurants, the user must first close the group order in the Twiggy web app; replace_cart does not help here.`,
+    });
+  }
+
   /** Quantity and dish checks that need no database. */
   function resolve(dishIdRaw: string, quantity: number, m: Mutation): Result<{ dish: Dish; restaurant: Restaurant }> {
     const min = m.mode === 'add' ? MIN_QUANTITY : 0;
@@ -327,7 +352,13 @@ export function createCartService(deps: CartDeps): RealCartService {
     const cartRestaurantId = lines.length ? (cart.restaurantId ?? catalog.getDish(lines[0]!.dishId)?.restaurant_id ?? null) : null;
     if (cartRestaurantId !== null && cartRestaurantId !== restaurant.id) {
       if (!(m.mode === 'add' && m.replaceCart)) return conflict(cartRestaurantId, restaurant);
+      const locked = await groupHold(tx, userId, restaurant);
+      if (locked) return locked;
       await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
+    }
+    if (!lines.length) {
+      const locked = await groupHold(tx, userId, restaurant);
+      if (locked) return locked;
     }
     // `existing` is always from this restaurant, so it survives a replace.
     if (existing) {

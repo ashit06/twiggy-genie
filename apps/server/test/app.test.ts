@@ -26,6 +26,22 @@ afterAll(async () => {
   await Promise.all([seeded?.close(), empty?.close()]);
 });
 
+describe('security headers', () => {
+  it('are on every response, and API answers are never cached', async () => {
+    const app = createApp(container);
+    for (const path of ['/healthz', '/api/cart', '/api/nope', '/mcp']) {
+      const h = (await app.request(path)).headers;
+      expect(h.get('content-security-policy'), path).toContain("frame-ancestors 'none'");
+      expect(h.get('content-security-policy'), path).toContain("script-src 'self'");
+      expect(h.get('x-content-type-options'), path).toBe('nosniff');
+      expect(h.get('x-frame-options'), path).toBe('DENY');
+      expect(h.get('strict-transport-security'), path).toMatch(/max-age/);
+      expect(h.get('permissions-policy'), path).toContain('microphone=(self)');
+      if (path.startsWith('/api')) expect(h.get('cache-control'), path).toBe('no-store');
+    }
+  });
+});
+
 describe('health', () => {
   it('GET /healthz returns 200', async () => {
     const res = await createApp(container).request('/healthz');

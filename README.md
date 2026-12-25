@@ -21,6 +21,16 @@ In the commands below, `BASE` is the live URL, or `http://localhost:3000` for a 
 BASE=https://twiggy-genie-sfdr.onrender.com
 ```
 
+## Screenshots
+
+A local run with real Gemini. Genie shows the total, arrival time, address and allergy check, and waits for a yes:
+
+![Genie's preview card: total 272 rupees, arrives in 19 minutes, checked free of peanut, with a Confirm button](docs/images/preview.png)
+
+| After Confirm | On a phone |
+|---|---|
+| ![The placed order with its live status steps and a cancel button](docs/images/order-placed.png) | <img src="docs/images/mobile.png" alt="The chat on a phone, with the cart bar at the bottom" width="260"> |
+
 ## Get a test token
 
 `POST /api/eval/token` creates a fresh test user with the profile you send and returns a bearer token for `/mcp`. It needs no login. Every call makes a new user.

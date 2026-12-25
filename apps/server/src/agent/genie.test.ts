@@ -128,7 +128,8 @@ describe('06-TEST-PLAN section 5', () => {
     expect(r.text).toMatch(/no order has been placed/i);
     expect(await ordersOf(container, u.userId)).toHaveLength(0);
     expect(claimsOrderPlaced('I have placed your order')).toBe(true);
-    expect(claimsOrderPlaced('Reply yes to place your order')).toBe(false);
+    for (const claim of ['Order confirmed!', 'Order booked!', 'I have submitted your order.']) expect(claimsOrderPlaced(claim), claim).toBe(true);
+    for (const fine of ['Reply yes to place your order', 'Want your order confirmed? Say yes.', 'Shall I get this order confirmed for you?']) expect(claimsOrderPlaced(fine), fine).toBe(false);
   });
 
   it('a model that loops stops at the step cap with a helpful message', async () => {

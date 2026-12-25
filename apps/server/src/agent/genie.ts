@@ -121,7 +121,7 @@ export interface TurnOptions {
 type ModelToolResult = Record<string, unknown>;
 
 const PLACED_CLAIM =
-  /\b(order (has been|is|was) (placed|confirmed|booked)|i('ve| have) (placed|booked|confirmed) (your|the) order|your order is on (its|the) way|order placed)\b|\border (ho gaya|place ho gaya|kar diya)\b/i;
+  /\b(order (has been|is|was) (placed|confirmed|booked|submitted)|i('ve| have)( just)? (placed|booked|confirmed|submitted) (your|the) order|your order is on (its|the) way|order (placed|booked|submitted|confirmed(?=\s*[!.]|\s*$)))(?!\w)|\border (ho gaya|place ho gaya|kar diya)\b/i;
 
 /** Text a model might write that claims an order exists when none was placed this turn. */
 export const claimsOrderPlaced = (text: string) => PLACED_CLAIM.test(text);

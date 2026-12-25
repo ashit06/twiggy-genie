@@ -156,5 +156,5 @@ Genie reaches the tools through the same `/mcp` endpoint as outside clients, wit
 ## Delivery
 
 - `Dockerfile`: build stage installs, builds web and server, bundles `migrate` and `seed` to plain JS, prunes dev dependencies; runtime stage runs as `node`.
-- `render.yaml`: one always-on web service; the pre-deploy command runs migrate and seed (both idempotent); health check `/readyz`.
+- `render.yaml`: one always-on web service; the pre-deploy command runs migrate and seed (both idempotent); health check `/healthz`.
 - `.github/workflows/ci.yml`: typecheck, lint, unit tests, real-Postgres tests, trap suite, browser tests and a container smoke test, in parallel on Node 24 with a Postgres 16 service.

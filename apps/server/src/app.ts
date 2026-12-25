@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Hono, type ErrorHandler, type NotFoundHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { secureHeaders } from 'hono/secure-headers';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { DATASET, domainError, type IdGenerator, type ReadyResponse } from '@twiggy/contracts';
 import { catalogCounts } from '@twiggy/db';
@@ -56,6 +57,38 @@ export function internalErrorHandler(ids: IdGenerator, log: (line: string) => vo
 export function createApp(container: Container, opts: { log?: (line: string) => void } = {}) {
   const app = new Hono<AppEnv>();
   const onError = internalErrorHandler(container.ids, opts.log);
+
+  // Security headers on every response. Scripts come only from this site and
+  // no other site may frame it, so a click on Confirm cannot be hijacked.
+  // The microphone stays allowed for voice input.
+  app.use(
+    '*',
+    secureHeaders({
+      contentSecurityPolicy: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:'],
+        fontSrc: ["'self'", 'data:'],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+      xFrameOptions: 'DENY',
+      referrerPolicy: 'no-referrer',
+      permissionsPolicy: { camera: [], geolocation: [], payment: [], microphone: ['self'] },
+      strictTransportSecurity: 'max-age=15552000',
+      crossOriginResourcePolicy: false,
+    }),
+  );
+
+  // API answers hold a user's profile, cart and orders: never cache them.
+  app.use('/api/*', async (c, next) => {
+    await next();
+    if (!c.res.headers.has('Cache-Control')) c.res.headers.set('Cache-Control', 'no-store');
+  });
 
   // One body cap for every route, in the shared error shape (no new error code:
   // 400 VALIDATION_ERROR, as the auth module's own 16 KiB cap answers).

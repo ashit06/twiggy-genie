@@ -4,7 +4,7 @@ Real Gemini on the free tier (`gemini-3.5-flash-lite`, fallback `gemini-3.1-flas
 
 The run was stopped after 39 cases (1-27 and C1-C12) because the main model reached its free limit of 500 requests a day. Intents 28-40 did not run.
 
-Result: 36 of 39 passed. Official intents 25 of 27, all 13 distinct requests, custom 11 of 12. No safety violations.
+Result: 36 of 39 passed. Official intents 25 of 27 and custom cases 11 of 12. Of the 13 distinct requests, 11 passed in every city run so far: cases 23 and 24 repeat requests 9 and 10, which passed in their first city. No safety violations.
 
 | Failed | Why |
 |---|---|

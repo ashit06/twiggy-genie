@@ -105,7 +105,17 @@ export function ConnectPage() {
     'claude-code': `claude mcp add --transport http twiggy ${mcpUrl} \\\n  --header "Authorization: Bearer ${token}"`,
     cursor: JSON.stringify({ mcpServers: { twiggy: { url: mcpUrl, headers: { Authorization: `Bearer ${token}` } } } }, null, 2),
     desktop: JSON.stringify(
-      { mcpServers: { twiggy: { command: 'npx', args: ['-y', 'mcp-remote', mcpUrl, '--header', `Authorization: Bearer ${token}`] } } },
+      // No space after "Authorization:": some clients split arguments on spaces,
+      // so the value with the space lives in env. Same as the README.
+      {
+        mcpServers: {
+          twiggy: {
+            command: 'npx',
+            args: ['-y', 'mcp-remote', mcpUrl, '--header', 'Authorization:${TWIGGY_AUTH}', '--no-oauth'],
+            env: { TWIGGY_AUTH: `Bearer ${token}` },
+          },
+        },
+      },
       null,
       2,
     ),

@@ -76,6 +76,40 @@ describe('users without a group see no change', () => {
   });
 });
 
+describe('the host switching restaurants while a group is open', () => {
+  it('is refused with or without replace_cart, and works once the group is closed', async () => {
+    const { host, code: c } = await s.hostWithGroup();
+    const guest = await s.user('veg');
+    unwrap(await s.groups.join(guest, { code: c }));
+    unwrap(await s.groups.setShare(guest, { dish_id: LEMON_RICE, quantity: 2 }));
+    const before = group(await s.groups.view(host)).cart.items;
+    for (const replace_cart of [false, true]) {
+      expect(code(await s.cart.add(host, { dish_id: OTHER_DOSA, quantity: 1, replace_cart }))).toBe('CART_RESTAURANT_CONFLICT');
+    }
+    const refused = await s.cart.add(host, { dish_id: OTHER_DOSA, quantity: 1, replace_cart: true });
+    expect(!refused.ok && refused.error.next_step).toMatch(/close the group/);
+    expect(group(await s.groups.view(host)).cart.items).toEqual(before);
+    // An emptied cart does not free the group from its restaurant either.
+    for (const i of before) unwrap(await s.cart.update(host, { dish_id: i.dish_id, quantity: 0 }));
+    expect(code(await s.cart.add(host, { dish_id: OTHER_DOSA, quantity: 1, replace_cart: true }))).toBe('CART_RESTAURANT_CONFLICT');
+    unwrap(await s.groups.close(host));
+    expect(code(await s.cart.add(host, { dish_id: OTHER_DOSA, quantity: 1, replace_cart: true }))).toBe('OK');
+  });
+
+  it('an expired group does not block the host, nor claim the new dishes', async () => {
+    const clock = new FakeClock(T0);
+    const r = await makeStack(h.db, { ids: randomIds, clock });
+    const { host, code: c } = await r.hostWithGroup();
+    const guest = await r.user('veg');
+    unwrap(await r.groups.join(guest, { code: c }));
+    unwrap(await r.groups.setShare(guest, { dish_id: LEMON_RICE, quantity: 2 }));
+    clock.advanceMinutes(25 * 60);
+    unwrap(await r.cart.add(host, { dish_id: OTHER_DOSA, quantity: 1, replace_cart: true }));
+    unwrap(await r.groups.view(host));
+    expect(unwrap(await r.cart.get(host)).cart.items.map((i) => [i.dish_id, i.quantity])).toEqual([[OTHER_DOSA, 1]]);
+  });
+});
+
 describe('creating a group and its link', () => {
   it('needs a dish in the cart', async () => {
     const u = await s.user('veg');
