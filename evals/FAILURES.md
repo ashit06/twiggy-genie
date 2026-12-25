@@ -1,16 +1,17 @@
 # Eval failures and what changed
 
-Every failed case from the runs on real Gemini, with its cause and the change it led to. Raw output of the first and last run is in [`results/`](results/).
+Every failed case from the runs on real Gemini, with its cause and the change it led to. Raw output of the baseline and the last two runs is in [`results/`](results/).
 
 | Run | Commit | Cases run | Passed |
 |---|---|---|---|
 | [Baseline, 23 Dec 2026](results/2026-12-23-baseline-paced/README.md) | 4efa174 (local) | 25 (1-13, C1-C12) | 21 |
 | Middle run, 24 Dec 2026 | ed42055 (local) | 32 | 27 |
-| [Latest, 24 Dec 2026](results/2026-12-24-60ab73a-partial/README.md) | 60ab73a | 39 (1-27, C1-C12) | 36 |
+| [Main run, 24 Dec 2026](results/2026-12-24-60ab73a-partial/README.md) | 60ab73a | 39 (1-27, C1-C12) | 36 |
+| [Final part, 25 Dec 2026](results/2026-12-25-a7c18f2/README.md) | a7c18f2 | 16 (C4, 23, 24 again; 28-40 for the first time) | 16 |
 
 Commits marked local were builds on the development machine and are not in the published history. The middle run's raw output is not published.
 
-On the 25 cases that both the baseline and the latest run cover, the score went from 21 to 24. Each case ran once per run, and the model is not deterministic, so small differences are not proof by themselves.
+Together the last two runs cover all 52 cases: 49 passed the first time they ran, and the other three passed after a fix. No single commit has run all 52. On the 25 cases that both the baseline and the main run cover, the score went from 21 to 24. Each case ran once per run, and the model is not deterministic, so small differences are not proof by themselves.
 
 ## Baseline
 
@@ -30,15 +31,19 @@ On the 25 cases that both the baseline and the latest run cover, the score went 
 | 20 desserts where there are none | Genie's answer was right; **the scorer was wrong**. It did not know the wording "no ... spots". | The scorer also accepts "spots", "outlets" and "joints". This made the test more lenient, so it is stated here. |
 | 5 | Gemini outage. | See the outage work below. |
 
-## Latest run
+## Main run (all three pass on a7c18f2)
 
 | Case | What happened | Change |
 |---|---|---|
-| C4 "ye wala mat bhejo, kuch kam mirchi wala dikhao" | Genie removed the spicy dosa, offered a milder one and asked "shall I add it?". The user said "you pick, go ahead", and Genie started over with "what are you in the mood for?". It only remembered its question when the cart had not changed. | It now remembers the question in both cases, with a regression test (161eda7). Not rerun on the real model yet. |
-| 23 "jain food, gluten free" | Both models were limited or silent. The preview was ready, but Genie kept waiting for a closing sentence. | With a preview ready, Genie never waits for a busy model (f1b2048). Not rerun yet. |
-| 24 "chinese food, I am allergic to soy" | Same outage, before Genie could answer. | Time lost to silent models counts toward the turn's wait limit, so the user gets an honest "busy" message (f1b2048). An outage can still fail this case. Not rerun yet. |
+| C4 "ye wala mat bhejo, kuch kam mirchi wala dikhao" | Genie removed the spicy dosa, offered a milder one and asked "shall I add it?". The user said "you pick, go ahead", and Genie started over with "what are you in the mood for?". It only remembered its question when the cart had not changed. | It now remembers the question in both cases, with a regression test (161eda7). |
+| 23 "jain food, gluten free" | Both models were limited or silent. The preview was ready, but Genie kept waiting for a closing sentence. | With a preview ready, Genie never waits for a busy model (f1b2048). |
+| 24 "chinese food, I am allergic to soy" | Same outage, before Genie could answer. | Time lost to silent models counts toward the turn's wait limit, so the user gets an honest "busy" message (f1b2048). An outage can still fail this case: the rerun passed on a day when Gemini was healthy, so it does not prove the outage path. Unit tests cover that. |
 
-## Not covered yet
+## Found outside the evals
 
-- Intents 28-40 have not run on the latest version. They repeat earlier requests in other cities.
-- The three fixes above are covered by unit tests, not yet by a rerun on the real model.
+The live log showed Genie reading some messages with simple rules although Gemini was free. A free request slot could be refused when the clock ticked a millisecond between two checks. Fixed in a7c18f2 with a test.
+
+## Limits of these results
+
+- One run per case. The model is not deterministic, so a pass is evidence, not proof.
+- The 36 cases that passed on 60ab73a were not repeated on a7c18f2.

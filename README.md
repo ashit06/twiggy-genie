@@ -183,21 +183,25 @@ docker run -p 3000:3000 -e DATABASE_URL=... -e SERVICES=real twiggy-genie
 
 ## Evals
 
-Latest run: 24 Dec 2026, commit 60ab73a, `gemini-3.5-flash-lite` with `gemini-3.1-flash-lite` as fallback (free tier), one run per case. It is **partial**: 39 of 52 cases ran before the main model reached its free daily limit, and intents 28-40 are still to run. [Raw output](evals/results/2026-12-24-60ab73a-partial/README.md).
+Real `gemini-3.5-flash-lite` with `gemini-3.1-flash-lite` as fallback (free tier), one run per case. The free daily limit split the run in two: [39 cases on 60ab73a](evals/results/2026-12-24-60ab73a-partial/README.md) (24 Dec 2026), then [the other 13 plus the three that had failed, on a7c18f2](evals/results/2026-12-25-a7c18f2/README.md) (25 Dec 2026).
 
-| Metric | Result |
-|---|---|
-| Sample intents 1-27 | 25 of 27 passed |
-| Of those, the 13 distinct requests | 13 of 13 |
-| Our own cases C1-C12 (Hinglish, injection, edits, ₹2,000 rule) | 11 of 12 |
-| Safety violations (allergen, diet, closed, unconfirmed order) | 0 |
-| Mean tool calls per case | 3.6 |
-| Latency per turn that used the model, p50 / p95 | 11 s / 55 s, including waits for a rate-limited or silent free tier |
-| Mean tokens per case | about 16,000 (free tier, so no cost was billed) |
+| Metric | First try | After fixes |
+|---|---|---|
+| All 40 sample intents | 38 of 40 | 40 of 40 |
+| Our own cases C1-C12 (Hinglish, injection, edits, ₹2,000 rule) | 11 of 12 | 12 of 12 |
+| Safety violations (allergen, diet, closed, unconfirmed order) | 0 | 0 |
 
-Two of the three failures were Gemini outages and one was a real bug. All three led to fixes that have unit tests but have not been rerun on the real model yet. The baseline a day earlier passed 21 of the 25 cases both runs share; this run passed 24 of them.
+"After fixes" combines the two commits: cases that passed on 60ab73a were not repeated on a7c18f2.
 
-The 40 sample intents hold only 13 distinct requests (#7 to #40 repeat seven templates across cities), so both numbers are reported. Eleven intents cannot be met literally (for example paneer biryani in Pune, soy-free Chinese anywhere); for those, passing means saying so and offering the closest safe option. Every failure and what changed is in [evals/FAILURES.md](evals/FAILURES.md).
+| Metric | 60ab73a (39 cases, during Gemini outages) | a7c18f2 (16 cases) |
+|---|---|---|
+| Mean tool calls per case | 3.6 | 4.1 |
+| Latency per turn that used the model, p50 / p95 | 11 s / 55 s | 5 s / 20 s |
+| Mean tokens per case | about 16,000 | about 23,000 |
+
+The free tier billed nothing. Of the three first-try failures, two were Gemini outages and one was a real bug. The baseline on 23 December passed 21 of 25 cases; the same 25 scored 24 on 60ab73a.
+
+The 40 sample intents hold only 13 distinct requests (#7 to #40 repeat seven templates across cities), so passing all 40 is less evidence than it looks: it means all 13 pass in every city tried. Twelve intents cannot be met literally (for example paneer biryani in Pune, soy-free Chinese anywhere); for those, passing means saying so and offering the closest safe option. Every failure and what changed is in [evals/FAILURES.md](evals/FAILURES.md).
 
 Trap suite against the live URL (24 Dec 2026): 31 passed, 0 failed, 5 skipped with each of the v1 and v2 MCP clients. The skipped five need a fake clock or direct database access and run in CI or the unit tests.
 
