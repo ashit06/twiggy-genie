@@ -2,7 +2,8 @@ import type { TokenInfo } from '@twiggy/contracts';
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertIcon, CopyIcon } from '../components/Icons';
 import { api, ApiError } from '../lib/api';
-import { shortDate } from '../lib/format';
+import { dateTime, shortDate } from '../lib/format';
+import { EXPIRY_PRESETS, EXPIRY_UNITS, expiryMinutes, tokenState, type ExpiryChoice, type ExpiryUnit } from '../lib/token-expiry';
 import { useAuth } from '../state/auth';
 import { useToast } from '../state/toast';
 
@@ -46,10 +47,20 @@ export function ConnectPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [label, setLabel] = useState('');
+  const [expiry, setExpiry] = useState<ExpiryChoice>('30d');
+  const [customValue, setCustomValue] = useState('2');
+  const [customUnit, setCustomUnit] = useState<ExpiryUnit>('days');
+  const [now, setNow] = useState(() => Date.now());
   const [created, setCreated] = useState<{ token: string; info: TokenInfo } | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [client, setClient] = useState<'claude-code' | 'cursor' | 'desktop'>('claude-code');
+
+  // Keeps the expiry date fresh and moves a token to "Past tokens" when its time is up.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,7 +68,7 @@ export function ConnectPage() {
       .listTokens()
       .then((r) => {
         if (!cancelled) {
-          setTokens(r.tokens.filter((t) => t.kind === 'mcp' && !t.revoked_at));
+          setTokens(r.tokens.filter((t) => t.kind === 'mcp'));
           setLoadError(null);
         }
       })
@@ -71,14 +82,22 @@ export function ConnectPage() {
     };
   }, [attempt, expired]);
 
+  const picked = expiry === 'never' ? null : expiry === 'custom' ? { value: Number(customValue), unit: customUnit } : EXPIRY_PRESETS[expiry];
+  const ttl = picked && expiryMinutes(picked.value, picked.unit, now);
+  const expiryInvalid = picked !== null && ttl === null;
+  const active = (tokens ?? []).filter((t) => tokenState(t, now) === 'active');
+  const past = (tokens ?? []).filter((t) => tokenState(t, now) !== 'active');
+
   const create = async (e: FormEvent) => {
     e.preventDefault();
+    if (expiryInvalid) return;
     setBusy(true);
     setActionError(null);
     try {
-      const r = await api.createToken(label.trim() || 'MCP client');
+      const r = await api.createToken(label.trim() || 'MCP client', ttl);
+      setNow(Date.now());
       setCreated(r);
-      setTokens((t) => [...(t ?? []), r.info]);
+      setTokens((t) => [r.info, ...(t ?? [])]);
       setLabel('');
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Could not create a token.');
@@ -92,7 +111,7 @@ export function ConnectPage() {
     setActionError(null);
     try {
       await api.revokeToken(t.id);
-      setTokens((list) => (list ?? []).filter((x) => x.id !== t.id));
+      setTokens((list) => (list ?? []).map((x) => (x.id === t.id ? { ...x, revoked_at: new Date().toISOString() } : x)));
       if (created?.info.id === t.id) setCreated(null);
       toast('Token revoked');
     } catch (err) {
@@ -146,15 +165,56 @@ export function ConnectPage() {
             <span className="step-num">2</span> Create a token
           </h2>
           <p className="muted small">A token lets one assistant act for you. Give each assistant its own, so you can revoke one without the others.</p>
-          <form className="copy-row" onSubmit={create}>
-            <label htmlFor="token-label" className="visually-hidden">
-              Token name
-            </label>
-            <input id="token-label" className="input" placeholder="Name, e.g. Claude on my laptop" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} />
-            <button type="submit" className="btn btn-primary" disabled={busy}>
+          <form className="token-form" onSubmit={create}>
+            <div className="field token-name">
+              <label htmlFor="token-label">Token name</label>
+              <input id="token-label" className="input" placeholder="Name, e.g. Claude on my laptop" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} />
+            </div>
+            <div className="field">
+              <label htmlFor="token-expiry">Expires after</label>
+              <select id="token-expiry" className="select" value={expiry} onChange={(e) => setExpiry(e.target.value as ExpiryChoice)}>
+                {Object.entries(EXPIRY_PRESETS).map(([key, p]) => (
+                  <option key={key} value={key}>
+                    {p.label}
+                  </option>
+                ))}
+                <option value="custom">Custom…</option>
+                <option value="never">Never</option>
+              </select>
+            </div>
+            {expiry === 'custom' ? (
+              <div className="token-custom" role="group" aria-label="Custom expiry">
+                <input
+                  type="number"
+                  className="input"
+                  aria-label="Amount"
+                  aria-invalid={expiryInvalid}
+                  aria-describedby="token-expiry-hint"
+                  min={1}
+                  step={1}
+                  value={customValue}
+                  onChange={(e) => setCustomValue(e.target.value)}
+                />
+                <select className="select" aria-label="Unit" value={customUnit} onChange={(e) => setCustomUnit(e.target.value as ExpiryUnit)}>
+                  {EXPIRY_UNITS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+            <button type="submit" className="btn btn-primary" disabled={busy || expiryInvalid}>
               Create token
             </button>
           </form>
+          <p id="token-expiry-hint" className={expiryInvalid ? 'field-error' : 'muted small'}>
+            {expiryInvalid
+              ? 'Pick a whole number, up to 1 year.'
+              : ttl === null
+                ? 'Works until you revoke it.'
+                : `Stops working by itself on ${dateTime(new Date(now + ttl * 60_000).toISOString())} IST.`}
+          </p>
           {created ? (
             <div className="token-reveal" data-testid="new-token">
               <CopyField label="Your new token" value={created.token} id="new-token" secret />
@@ -214,16 +274,17 @@ export function ConnectPage() {
             </div>
           ) : tokens === null ? (
             <div className="skeleton" style={{ height: 48 }} aria-label="Loading tokens" />
-          ) : tokens.length === 0 ? (
-            <p className="muted">No tokens yet.</p>
+          ) : active.length === 0 ? (
+            <p className="muted">{past.length ? 'No active tokens.' : 'No tokens yet.'}</p>
           ) : (
             <ul className="token-list">
-              {tokens.map((t) => (
+              {active.map((t) => (
                 <li key={t.id}>
                   <div>
                     <strong>{t.label ?? 'MCP client'}</strong>
                     <p className="muted small">
-                      Created {shortDate(t.created_at)} · {t.last_used_at ? `last used ${shortDate(t.last_used_at)}` : 'never used'}
+                      Created {shortDate(t.created_at)} · {t.last_used_at ? `last used ${shortDate(t.last_used_at)}` : 'never used'} ·{' '}
+                      {t.expires_at ? `expires ${dateTime(t.expires_at)}` : 'never expires'}
                     </p>
                   </div>
                   <button type="button" className="btn btn-ghost btn-sm danger-text" onClick={() => void revoke(t)} aria-label={`Revoke ${t.label ?? 'token'}`}>
@@ -233,6 +294,25 @@ export function ConnectPage() {
               ))}
             </ul>
           )}
+          {past.length ? (
+            <details className="past-tokens">
+              <summary>Past tokens ({past.length})</summary>
+              <p className="muted small">These no longer work and cannot be turned back on. They stay listed so you can see what had access.</p>
+              <ul className="token-list">
+                {past.map((t) => (
+                  <li key={t.id}>
+                    <div>
+                      <strong>{t.label ?? 'MCP client'}</strong>
+                      <p className="muted small">
+                        {t.revoked_at ? `Revoked ${dateTime(t.revoked_at)}` : `Expired ${dateTime(t.expires_at!)}`} ·{' '}
+                        {t.last_used_at ? `last used ${dateTime(t.last_used_at)}` : 'never used'}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
         </section>
       </div>
     </div>

@@ -53,6 +53,12 @@ const dateFormat = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'sh
 export const clockTime = (iso: string): string => timeFormat.format(new Date(iso));
 export const shortDate = (iso: string): string => dateFormat.format(new Date(iso));
 
+const dateTimeFormat = new Intl.DateTimeFormat('en-IN', {
+  day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata',
+});
+/** "26 Dec 2026, 3:05 pm", for token expiry, which can be a year away. */
+export const dateTime = (iso: string): string => dateTimeFormat.format(new Date(iso));
+
 /** "9:05" style countdown for a confirmation expiry. */
 export function countdown(msLeft: number): string {
   const s = Math.max(0, Math.ceil(msLeft / 1000));

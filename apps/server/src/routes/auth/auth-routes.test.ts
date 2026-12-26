@@ -238,6 +238,36 @@ describe('401 for every bad credential', () => {
   });
 });
 
+describe('MCP token expiry', () => {
+  it('expires_in_minutes: the bearer works until then, and gets 401 after', async () => {
+    const s = await signup();
+    const probe = new Hono<AppEnv>();
+    probe.use('*', requireAuth(container, ['mcp', 'eval']));
+    probe.post('/mcp', (c) => c.json(c.var.auth));
+    const created = await post('/api/tokens', { label: 'Claude', expires_in_minutes: 1440 }, withCookie(s.cookie));
+    expect(created.status).toBe(201);
+    const { token, info } = CreateTokenResponseSchema.parse(await created.json());
+    expect(Date.parse(info.expires_at!) - Date.parse(info.created_at)).toBe(1440 * 60_000);
+    const call = () => probe.request('/mcp', { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+    expect((await call()).status).toBe(200);
+    clock.advanceMinutes(1440);
+    try {
+      expect((await call()).status).toBe(401);
+    } finally {
+      clock.set('2026-03-01T10:00:00.000Z');
+    }
+  });
+
+  it('no expiry when the field is missing; bad values are refused', async () => {
+    const s = await signup();
+    const plain = CreateTokenResponseSchema.parse(await (await post('/api/tokens', { label: 'x' }, withCookie(s.cookie))).json());
+    expect(plain.info.expires_at).toBeNull();
+    for (const bad of [0, -1, 1.5, '60', 366 * 1440 + 1]) {
+      expect((await post('/api/tokens', { label: 'x', expires_in_minutes: bad }, withCookie(s.cookie))).status).toBe(400);
+    }
+  });
+});
+
 describe('cross-site protection on cookie requests', () => {
   it('a state-changing cookie request from another origin is blocked', async () => {
     const s = await signup();

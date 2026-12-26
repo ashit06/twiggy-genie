@@ -2,6 +2,7 @@ import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import {
   EVAL_TOKEN_TTL_DAYS,
   INTERNAL_TOKEN_TTL_MIN,
+  MAX_TOKEN_TTL_MIN,
   SESSION_TTL_DAYS,
   err,
   ok,
@@ -97,9 +98,9 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     userId: string,
     kind: TokenKind,
     label: string | null = null,
+    ttl: number | null = TTL_MS[kind],
   ): Promise<{ token: string; row: TokenRow }> {
     const now = clock.now();
-    const ttl = TTL_MS[kind];
     const token = ids.token();
     const [row] = await tx
       .insert(tokens)
@@ -231,10 +232,14 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
       return row ? ok(publicUser(row)) : err('UNAUTHORIZED', 'Unknown user.');
     },
 
-    async createToken(userId: string, input: { label: string }) {
+    async createToken(userId: string, input: { label: string; expiresInMinutes?: number | null }) {
       const label = typeof input?.label === 'string' ? input.label.trim() : '';
       if (!label || label.length > MAX_LABEL || hasControlChars(label)) {
         return err('VALIDATION_ERROR', `Label must be 1 to ${MAX_LABEL} characters.`, { details: { field: 'label' } });
+      }
+      const minutes = input.expiresInMinutes ?? null;
+      if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_TOKEN_TTL_MIN)) {
+        return err('VALIDATION_ERROR', 'A token can last from 1 minute to 1 year.', { details: { field: 'expires_in_minutes' } });
       }
       return db.transaction(async (tx) => {
         // Lock the user row so two concurrent creates cannot both pass the cap.
@@ -257,7 +262,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
             next_step: 'Revoke a token you no longer use, then try again.',
           });
         }
-        const issued = await issueToken(tx, userId, 'mcp', label);
+        const issued = await issueToken(tx, userId, 'mcp', label, minutes === null ? null : minutes * 60_000);
         return ok({ token: issued.token, info: tokenInfo(issued.row) });
       });
     },

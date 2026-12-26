@@ -202,16 +202,16 @@ export class MockServer {
 
     if (path === '/api/tokens') {
       const list = (b.db.tokens[userId] ??= []);
-      if (method === 'GET') return this.json(TokenListResponseSchema, { tokens: list.filter((t) => !t.revoked_at) });
+      if (method === 'GET') return this.json(TokenListResponseSchema, { tokens: [...list].reverse() });
       if (method === 'POST') {
         const parsed = CreateTokenRequestSchema.safeParse(body ?? {});
-        if (!parsed.success) return this.validation('Label must be 1 to 100 characters.');
+        if (!parsed.success) return this.validation('Check the token name and expiry.');
         const info = {
           id: newId('tok_'),
           kind: 'mcp' as const,
           label: parsed.data.label,
           created_at: b.iso(),
-          expires_at: null,
+          expires_at: parsed.data.expires_in_minutes === null ? null : new Date(Date.parse(b.iso()) + parsed.data.expires_in_minutes * 60_000).toISOString(),
           revoked_at: null,
           last_used_at: null,
         };

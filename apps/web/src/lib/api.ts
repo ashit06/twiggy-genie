@@ -127,7 +127,8 @@ export const api = {
   getProfile: (): Promise<ProfileResponse> => json('GET', '/api/profile', ProfileResponseSchema),
   updateProfile: (body: ProfileUpdate): Promise<ProfileResponse> => json('PUT', '/api/profile', ProfileResponseSchema, body),
   listTokens: (): Promise<TokenListResponse> => json('GET', '/api/tokens', TokenListResponseSchema),
-  createToken: (label: string): Promise<CreateTokenResponse> => json('POST', '/api/tokens', CreateTokenResponseSchema, { label }),
+  createToken: (label: string, expiresInMinutes: number | null): Promise<CreateTokenResponse> =>
+    json('POST', '/api/tokens', CreateTokenResponseSchema, { label, expires_in_minutes: expiresInMinutes }),
   revokeToken: (id: string): Promise<void> => noContent('DELETE', `/api/tokens/${encodeURIComponent(id)}`),
   getCart: (): Promise<CartResponse> => json('GET', '/api/cart', CartResponseSchema),
   setCartQuantity: (dishId: string, quantity: number): Promise<CartMutationOutput> =>

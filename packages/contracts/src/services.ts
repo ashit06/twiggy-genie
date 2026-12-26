@@ -59,8 +59,11 @@ export interface AuthService {
    */
   authenticate(token: string | null | undefined, kinds?: readonly AuthContext['kind'][]): Promise<Result<AuthContext>>;
   getUser(userId: string): Promise<Result<User>>;
-  /** MCP tokens for "connect your assistant". The plain token is returned once. */
-  createToken(userId: string, input: { label: string }): Promise<Result<{ token: string; info: TokenInfo }>>;
+  /**
+   * MCP tokens for "connect your assistant". The plain token is returned once.
+   * Without `expiresInMinutes` the token works until it is revoked.
+   */
+  createToken(userId: string, input: { label: string; expiresInMinutes?: number | null }): Promise<Result<{ token: string; info: TokenInfo }>>;
   listTokens(userId: string): Promise<Result<TokenInfo[]>>;
   /** TOKEN_NOT_FOUND for unknown ids and other users' tokens. */
   revokeToken(userId: string, tokenId: string): Promise<Result<void>>;

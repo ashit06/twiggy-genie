@@ -136,8 +136,8 @@ export class FakeAuthService implements AuthService {
     return u ? ok(this.publicUser(u)) : err('UNAUTHORIZED', 'Unknown user.');
   }
 
-  async createToken(userId: string, input: { label: string }) {
-    const t = this.issueToken(userId, 'mcp', null, input.label);
+  async createToken(userId: string, input: { label: string; expiresInMinutes?: number | null }) {
+    const t = this.issueToken(userId, 'mcp', input.expiresInMinutes ? input.expiresInMinutes * 60_000 : null, input.label);
     return ok({ token: t.token, info: this.info(t) });
   }
 

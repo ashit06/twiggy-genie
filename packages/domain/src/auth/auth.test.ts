@@ -247,6 +247,26 @@ describe('MCP tokens', () => {
     expect((await auth.createToken(res.user.id, { label: 'one more' })).ok).toBe(true);
   });
 
+  it('a chosen expiry stops the token by itself, frees its slot and is listed', async () => {
+    const res = unwrap(await signup());
+    const t = unwrap(await auth.createToken(res.user.id, { label: 'demo', expiresInMinutes: 60 }));
+    expect(t.info.expires_at).toBe('2026-03-01T11:00:00.000Z');
+    for (let i = 1; i < MAX_ACTIVE_MCP_TOKENS; i++) unwrap(await auth.createToken(res.user.id, { label: `t${i}`, expiresInMinutes: null }));
+    expect((await auth.createToken(res.user.id, { label: 'over' })).ok).toBe(false);
+    clock.advanceSeconds(3599);
+    expect((await auth.authenticate(t.token, ['mcp'])).ok).toBe(true);
+    clock.advanceSeconds(1);
+    expect(await auth.authenticate(t.token, ['mcp'])).toMatchObject({ ok: false, error: { code: 'UNAUTHORIZED' } });
+    const listed = unwrap(await auth.listTokens(res.user.id)).find((x) => x.id === t.info.id)!;
+    expect(listed).toMatchObject({ expires_at: '2026-03-01T11:00:00.000Z', revoked_at: null });
+    expect((await auth.createToken(res.user.id, { label: 'fits now' })).ok).toBe(true);
+  });
+
+  it.each([0, -5, 1.5, NaN, Infinity, 366 * 1440 + 1])('rejects an expiry of %s minutes', async (expiresInMinutes) => {
+    const res = unwrap(await signup());
+    expect(await auth.createToken(res.user.id, { label: 'x', expiresInMinutes })).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } });
+  });
+
   it('unknown users cannot get tokens', async () => {
     expect((await auth.createToken('usr_missing', { label: 'x' })).ok).toBe(false);
     expect((await auth.createInternalToken('usr_missing')).ok).toBe(false);

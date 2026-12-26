@@ -116,7 +116,10 @@ export function authRoutes(container: Container) {
   app.post('/tokens', session, async (c) => {
     const body = await parseBody(c, CreateTokenRequestSchema);
     if (!body.ok) return body.response;
-    const result = await container.auth.createToken(c.var.auth.userId, { label: body.value.label });
+    const result = await container.auth.createToken(c.var.auth.userId, {
+      label: body.value.label,
+      expiresInMinutes: body.value.expires_in_minutes,
+    });
     if (!result.ok) return sendError(c, result.error);
     return c.json(CreateTokenResponseSchema.parse(result.value), 201);
   });

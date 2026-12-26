@@ -60,7 +60,14 @@ export type ProfileUpdate = z.infer<typeof ProfileUpdateSchema>;
 
 /* --------------------------------- tokens --------------------------------- */
 
-export const CreateTokenRequestSchema = z.object({ label: z.string().min(1).max(100).default('MCP client') });
+/** Longest expiry a user may pick: one leap year. */
+export const MAX_TOKEN_TTL_MIN = 366 * 24 * 60;
+
+export const CreateTokenRequestSchema = z.object({
+  label: z.string().min(1).max(100).default('MCP client'),
+  /** Minutes until the token stops working. Missing or null: it never expires. */
+  expires_in_minutes: z.number().int().min(1).max(MAX_TOKEN_TTL_MIN).nullable().default(null),
+});
 export type CreateTokenRequest = z.infer<typeof CreateTokenRequestSchema>;
 
 export const CreateTokenResponseSchema = z.object({

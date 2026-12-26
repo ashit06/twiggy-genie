@@ -83,7 +83,7 @@ With these values, intent #1 (Bengaluru, veg, no peanut, up to ₹300, 30 minute
 |---|---|---|
 | POST `/api/auth/signup`, `/login`, `/logout` | cookie | Same error for unknown email and wrong password. Signup takes `{email, password, diet, allergens?, city?, budget?, address_text?}` and creates the profile at once, so every user has a diet |
 | GET, PUT `/api/profile` | cookie | |
-| GET, POST, DELETE `/api/tokens` | cookie | Manage MCP tokens. DELETE takes `{id}` or `/api/tokens/:id` |
+| GET, POST, DELETE `/api/tokens` | cookie | Manage MCP tokens. POST takes `{label, expires_in_minutes?}` (1 minute to 1 year; missing or null: no expiry). GET also lists revoked and expired ones, never their values. DELETE takes `{id}` or `/api/tokens/:id` |
 | POST `/api/eval/token` | none | Section 4.1 |
 | GET `/api/restaurants`, `/api/restaurants/:id/menu` | cookie or bearer | Same service as MCP |
 | GET `/api/cart`; PATCH `/api/cart/items` | cookie | Cart panel |

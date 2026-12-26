@@ -286,7 +286,18 @@
 .token-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px dashed var(--line); }
 .danger-text { color: var(--danger); }
 .profile-actions { padding-top: 8px; border-top: 1px dashed var(--line); }
-@media (max-width: 560px) { .copy-row { flex-direction: column; } }
+.token-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.token-form .token-name { flex: 1 1 240px; }
+.token-custom { display: flex; gap: 8px; }
+.token-custom .input { width: 90px; }
+.token-custom .select { width: 120px; }
+.past-tokens summary { cursor: pointer; font-weight: 650; padding: 8px 0; }
+@media (max-width: 560px) {
+  .copy-row { flex-direction: column; }
+  .token-form { flex-flow: column nowrap; align-items: stretch; }
+  .token-form .token-name { flex: none; }
+  .token-custom .input, .token-custom .select { flex: 1; width: auto; min-width: 0; }
+}
 .glance .glance-danger { background: var(--danger-soft); border-color: #f0b8aa; }
 .glance .glance-danger dt, .glance .glance-danger dd, .glance .glance-danger .glance-sub { color: #6d1608; }
 .trace-failed { background: var(--warn-soft); }

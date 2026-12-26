@@ -39,5 +39,51 @@ test('connect your assistant: copy the URL, create a token shown once, revoke it
 
   page.once('dialog', (d) => void d.accept());
   await page.getByRole('button', { name: 'Revoke Claude on my laptop' }).click();
-  await expect(page.getByText('No tokens yet.')).toBeVisible();
+  await expect(page.getByText('No active tokens.')).toBeVisible();
+  await page.getByText('Past tokens (1)').click();
+  await expect(page.locator('.past-tokens')).toContainText('Claude on my laptop');
+  await expect(page.locator('.past-tokens')).toContainText('Revoked');
+  await expect(page.locator('.past-tokens').getByRole('button')).toHaveCount(0);
+});
+
+test('token expiry: presets, a custom time, never, and it moves to past tokens when time is up', async ({ page }) => {
+  await page.clock.install();
+  await signUp(page);
+  await page.goto('/connect');
+  const expiry = page.getByLabel('Expires after');
+  const create = page.getByRole('button', { name: 'Create token' });
+  await expect(expiry).toHaveValue('30d');
+  await expect(page.getByText(/Stops working by itself on/)).toBeVisible();
+
+  await expiry.selectOption('never');
+  await expect(page.getByText('Works until you revoke it.')).toBeVisible();
+  await page.getByLabel('Token name').fill('Forever');
+  await create.click();
+  const active = page.locator('section', { has: page.getByRole('heading', { name: 'Active tokens' }) });
+  await expect(active.locator('li', { hasText: 'Forever' })).toContainText('never expires');
+
+  await expiry.selectOption('custom');
+  await page.getByLabel('Amount').fill('13');
+  await page.getByLabel('Unit').selectOption('months');
+  await expect(page.getByText('Pick a whole number, up to 1 year.')).toBeVisible();
+  await expect(create).toBeDisabled();
+  await page.getByLabel('Amount').fill('5');
+  await page.getByLabel('Unit').selectOption('minutes');
+  await page.getByLabel('Token name').fill('Short demo');
+  await create.click();
+  await expect(active.locator('li', { hasText: 'Short demo' })).toContainText('expires');
+
+  // On a phone the form stays as wide as the text around it.
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 375, height: 812 });
+  const right = async (sel: string) => page.locator(sel).evaluate((el) => Math.round(el.getBoundingClientRect().right));
+  expect(await right('#token-label')).toBeLessThanOrEqual(await right('#token-expiry-hint'));
+  await page.setViewportSize(desktop);
+
+  await page.clock.fastForward('06:00');
+  await expect(page.getByText('Past tokens (1)')).toBeVisible();
+  await page.getByText('Past tokens (1)').click();
+  await expect(page.locator('.past-tokens')).toContainText('Short demo');
+  await expect(page.locator('.past-tokens')).toContainText('Expired');
+  await expect(page.getByRole('button', { name: 'Revoke Forever' })).toBeVisible();
 });
